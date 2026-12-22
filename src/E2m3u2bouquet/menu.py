@@ -55,8 +55,7 @@ class E2m3u2b_Menu(Screen):
         self.skinName = ['E2m3u2b_Menu', 'AutoBouquetsMaker_Menu']
 
         self.onChangedEntry = []
-        l = []
-        self['list'] = List(l)
+        self['list'] = List([])
 
         self["actions"] = ActionMap(["ColorActions", "SetupActions", "MenuActions"],
                                 {
@@ -76,14 +75,15 @@ class E2m3u2b_Menu(Screen):
         self.createSetup()
 
     def createSetup(self):
-        l = [self.build_list_entry(_('Configure')),
-             self.build_list_entry(_('Providers')),
-             self.build_list_entry(_('Create Bouquets')),
-             self.build_list_entry(_('Status')),
-             self.build_list_entry(_('Reset Bouquets')),
-             self.build_list_entry(_('Show Log')),
-             self.build_list_entry(_('About'))]
-        self['list'].list = l
+        self['list'].list = [
+            self.build_list_entry(_('Configure')),
+            self.build_list_entry(_('Providers')),
+            self.build_list_entry(_('Create Bouquets')),
+            self.build_list_entry(_('Status')),
+            self.build_list_entry(_('Reset Bouquets')),
+            self.build_list_entry(_('Show Log')),
+            self.build_list_entry(_('About'))
+        ]
 
     def build_list_entry(self, description):
         pixmap = LoadPixmap(cached=True, path='{}/images/{}'.format(os.path.dirname(sys.modules[__name__].__file__), 'blank.png'))
@@ -257,13 +257,13 @@ class E2m3u2b_Update(Screen):
         self.activityTimer = eTimer()
         try:
             self.activityTimer_conn = self.activityTimer.timeout.connect(self.prepare)
-        except:
+        except Exception:
             self.activityTimer.timeout.get().append(self.prepare)
 
         self.update_status_timer = eTimer()
         try:
             self.update_status_timer_conn = self.update_status_timer.timeout.connect(self.update_status)
-        except:
+        except Exception:
             self.update_status_timer.callback.append(self.update_status)
 
         self.epgimport = epgimport

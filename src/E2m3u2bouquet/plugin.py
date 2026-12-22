@@ -41,8 +41,8 @@ config.plugins.e2m3u2b.mainmenu = ConfigYesNo(default=False)
 config.plugins.e2m3u2b.do_epgimport = ConfigYesNo(default=True)
 
 
-from . import e2m3u2bouquet
-from .menu import E2m3u2b_Check, E2m3u2b_Menu
+from . import e2m3u2bouquet  # noqa: E402 - needs the config entries above
+from .menu import E2m3u2b_Check, E2m3u2b_Menu  # noqa: E402
 
 
 class AutoStartTimer:
@@ -51,7 +51,7 @@ class AutoStartTimer:
         self.timer = eTimer()
         try:
             self.timer_conn = self.timer.timeout.connect(self.on_timer)
-        except:
+        except Exception:
             self.timer.callback.append(self.on_timer)
         self.update()
 
@@ -253,7 +253,6 @@ def on_boot_start_check():
     """This will only execute if the
     config option autobouquetupdateatboot is true
     """
-    now = int(time.time())
     # TODO Skip if there is an upcoming scheduled update
     print('[e2m3u2b] Stating bouquet update because auto update bouquet at start enabled', file=log)
     try:

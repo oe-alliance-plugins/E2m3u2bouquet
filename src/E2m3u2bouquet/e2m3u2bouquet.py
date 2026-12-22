@@ -147,7 +147,7 @@ def uninstaller():
 				tvfile.write(line)
 		bakfile.close()
 		tvfile.close()
-	except Exception as e:
+	except Exception:
 		print('Unable to uninstall')
 		raise
 	print('----Uninstall complete----')
@@ -302,7 +302,7 @@ class Provider:
 			self._picon_create_empty(picon_file_path)
 			return
 		# if image but not png convert to png
-		if (ext != None) and (ext != '.png'):
+		if (ext is not None) and (ext != '.png'):
 			if DEBUG:
 				print('Converting Picon to png')
 			try:
@@ -336,10 +336,10 @@ class Provider:
 		if isinstance(name, six.text_type):
 			name = name.encode('utf-8')
 		name = unicodedata.normalize('NFKD', six.text_type(name, 'utf_8', errors='ignore')).encode('ASCII', 'ignore')
-		name = re.sub(b'[\W]', b'', name.replace(b'&', b'and')
-					  .replace(b'+', b'plus')
-					  .replace(b'*', b'star')
-					  .lower())
+		name = re.sub(br'[\W]', b'', name.replace(b'&', b'and')
+					.replace(b'+', b'plus')
+					.replace(b'*', b'star')
+					.lower())
 		if not name:
 			# use SRP instead of SNP if name can't be used
 			name = channel['serviceRef'].replace(':', '_').upper()
@@ -360,7 +360,7 @@ class Provider:
 							if pos != -1 and (pos + 1 != len(service[10])):
 								key = service[10][pos + 1:]
 								value = ':'.join((service[1], service[2], service[3], service[4], service[5],
-												  service[6], service[7], service[8], service[9]))
+												service[6], service[7], service[8], service[9]))
 								if value != '0:1:0:0:0:0:0:0:0':
 									# only add to dict if a custom service id is present
 									self._panel_bouquet[key] = value
@@ -375,7 +375,7 @@ class Provider:
 		root, ext = os.path.splitext(parsed_stream_url.path)
 
 		# check for vod streams ending .*.m3u8 e.g. 2345.mp4.m3u8
-		is_m3u8_vod = re.search('\.[^/]+\.m3u8$', parsed_stream_url.path)
+		is_m3u8_vod = re.search(r'\.[^/]+\.m3u8$', parsed_stream_url.path)
 
 		if (parsed_stream_url.path.endswith('ts') or parsed_stream_url.path.endswith('.m3u8')) \
 				or not ext \
@@ -396,7 +396,7 @@ class Provider:
 		mapping_file = self._get_mapping_file()
 		if mapping_file:
 			self._update_status('----Parsing custom bouquet order----')
-			print('\n'.format(Status.message))
+			print('\n{}'.format(Status.message))
 
 			try:
 				tree = ET.ElementTree(file=mapping_file)
@@ -424,7 +424,7 @@ class Provider:
 
 				self._update_status('custom bouquet order applied...')
 				print(Status.message)
-			except Exception as e:
+			except Exception:
 				msg = 'Corrupt override.xml file'
 				print(msg)
 				if DEBUG:
@@ -440,14 +440,14 @@ class Provider:
 				if self._dictchannels.get(cat):
 					if self._category_options.get(cat) is None:
 						dictoption = {'nameOverride': '', 'enabled': True, 'customCategory': False,
-									  type: 'live'}
+									type: 'live'}
 						self._category_options[cat] = dictoption
 					# set category type (live/vod) to same as first stream in cat
 					self._category_options[cat]["type"] = self._dictchannels[cat][0].get("category_type", "live")
 			else:
 				if self._category_options.get(cat) is None:
 					dictoption = {'nameOverride': '', 'enabled': True, 'customCategory': False,
-								  type: 'vod'}
+								type: 'vod'}
 					self._category_options[cat] = dictoption
 
 	def _parse_map_channels_xml(self):
@@ -476,7 +476,7 @@ class Provider:
 							# get index of channel in the current category
 							try:
 								channel_index = next((self._dictchannels[category].index(item) for item in self._dictchannels[category]
-													  if item['stream-name'] == node_name), None)
+													if item['stream-name'] == node_name), None)
 							except KeyError:
 								pass
 
@@ -521,7 +521,7 @@ class Provider:
 						# check if the channel has been moved to the new category
 						try:
 							channel_index = next((self._dictchannels[category_override].index(item) for item in self._dictchannels[category_override]
-											  if item['stream-name'] == name), None)
+											if item['stream-name'] == name), None)
 						except KeyError:
 							pass
 
@@ -550,7 +550,7 @@ class Provider:
 								break
 				self._update_status('custom overrides applied...')
 				print(Status.message)
-			except Exception as e:
+			except Exception:
 				msg = 'Corrupt override.xml file'
 				print(msg)
 				if DEBUG:
@@ -560,7 +560,7 @@ class Provider:
 		mapping_file = None
 		provider_safe_filename = self._get_safe_provider_filename()
 		search_path = [os.path.join(CFGPATH, provider_safe_filename + '-sort-override.xml'),
-					   os.path.join(os.getcwd(), provider_safe_filename + '-sort-override.xml')]
+					os.path.join(os.getcwd(), provider_safe_filename + '-sort-override.xml')]
 		for path in search_path:
 			if os.path.isfile(path):
 				mapping_file = path
@@ -611,7 +611,7 @@ class Provider:
 				if line.startswith('#NAME'):
 					continue
 				else:
-					if not '.suls_iptv_{}'.format(self._get_safe_provider_filename()) in line:
+					if '.suls_iptv_{}'.format(self._get_safe_provider_filename()) not in line:
 						current_bouquets_indexes.append(line)
 		return current_bouquets_indexes
 
@@ -676,7 +676,7 @@ class Provider:
 
 		# write providers epg feed
 		source_filename = os.path.join(EPGIMPORTPATH, 'suls_iptv_{}.sources.xml'
-									   .format(get_safe_filename(source_name)))
+									.format(get_safe_filename(source_name)))
 
 		with open(os.path.join(EPGIMPORTPATH, source_filename), "w+") as f:
 			f.write('<sources>\n')
@@ -746,7 +746,7 @@ class Provider:
 						self.config.epg_url = provider_tmp.get('epg', self.config.epg_url)
 						self.config.last_provider_update = int(time.time())
 						updated = True
-			except IndexError as e:
+			except IndexError:
 				print('[e2m3u2b] _process_provider_update error unable to read providers update file')
 
 			if not DEBUG:
@@ -840,7 +840,7 @@ class Provider:
 					f.write(r.content)
 			else:
 				filename = None
-		except Exception as e:
+		except Exception:
 			self._update_status('Unable to download m3u file from url')
 			print(Status.message)
 			filename = None
@@ -967,7 +967,7 @@ class Provider:
 								if m3u_stream_file in self._panel_bouquet:
 									# have a match use the panels custom service ref
 									x['serviceRef'] = "{}:{}".format(x['stream-type'],
-																	 self._panel_bouquet[m3u_stream_file])
+																	self._panel_bouquet[m3u_stream_file])
 									continue
 						if not x.get('serviceRefOverride'):
 							# if service ref is not overridden in xml update
@@ -1075,7 +1075,7 @@ class Provider:
 					for url in group:
 						urllist.append(url.text)
 					self._xmltv_sources_list[group_name] = urllist
-			except Exception as e:
+			except Exception:
 				msg = 'Corrupt override.xml file'
 				print(msg)
 				if DEBUG:
@@ -1124,45 +1124,45 @@ class Provider:
 					f.write('{}<group id="{}">\r\n'.format(2 * indent, 'UK - International (xz)'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://www.xmltvepg.nl/rytecUK_int.xz'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														 'http://rytecepg.ipservers.eu/epg_data/rytecUK_int.xz'))
+														'http://rytecepg.ipservers.eu/epg_data/rytecUK_int.xz'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://rytecepg.wanwizard.eu/rytecUK_int.xz'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														 'http://91.121.106.172/~rytecepg/epg_data/rytecUK_int.xz'))
+														'http://91.121.106.172/~rytecepg/epg_data/rytecUK_int.xz'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														 'http://www.vuplus-community.net/rytec/rytecUK_int.xz'))
+														'http://www.vuplus-community.net/rytec/rytecUK_int.xz'))
 					f.write('{}</group>\r\n'.format(2 * indent))
 					# UK - Sky Live (xz)
 					f.write('{}<group id="{}">\r\n'.format(2 * indent, 'UK - Sky Live (xz)'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://www.xmltvepg.nl/rytecUK_SkyLive.xz'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														 'http://rytecepg.ipservers.eu/epg_data/rytecUK_SkyLive.xz'))
+														'http://rytecepg.ipservers.eu/epg_data/rytecUK_SkyLive.xz'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://rytecepg.wanwizard.eu/rytecUK_SkyLive.xz'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														 'http://91.121.106.172/~rytecepg/epg_data/rytecUK_SkyLive.xz'))
+														'http://91.121.106.172/~rytecepg/epg_data/rytecUK_SkyLive.xz'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														 'http://www.vuplus-community.net/rytec/rytecUK_SkyLive.xz'))
+														'http://www.vuplus-community.net/rytec/rytecUK_SkyLive.xz'))
 					f.write('{}</group>\r\n'.format(2 * indent))
 					# UK - Sky Dead (xz)
 					f.write('{}<group id="{}">\r\n'.format(2 * indent, 'UK - Sky Dead (xz)'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://www.xmltvepg.nl/rytecUK_SkyDead.xz'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														 'http://rytecepg.ipservers.eu/epg_data/rytecUK_SkyDead.xz'))
+														'http://rytecepg.ipservers.eu/epg_data/rytecUK_SkyDead.xz'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://rytecepg.wanwizard.eu/rytecUK_SkyDead.xz'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														 'http://91.121.106.172/~rytecepg/epg_data/rytecUK_SkyDead.xz'))
+														'http://91.121.106.172/~rytecepg/epg_data/rytecUK_SkyDead.xz'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														 'http://www.vuplus-community.net/rytec/rytecUK_SkyDead.xz'))
+														'http://www.vuplus-community.net/rytec/rytecUK_SkyDead.xz'))
 					f.write('{}</group>\r\n'.format(2 * indent))
 					# UK - Sports/Movies (xz)
 					f.write('{}<group id="{}">\r\n'.format(2 * indent, 'UK - Sports/Movies (xz)'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://www.xmltvepg.nl/rytecUK_SportMovies.xz'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														 'http://rytecepg.ipservers.eu/epg_data/rytecUK_SportMovies.xz'))
+														'http://rytecepg.ipservers.eu/epg_data/rytecUK_SportMovies.xz'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://rytecepg.wanwizard.eu/rytecUK_SportMovies.xz'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														 'http://91.121.106.172/~rytecepg/epg_data/rytecUK_SportMovies.xz'))
+														'http://91.121.106.172/~rytecepg/epg_data/rytecUK_SportMovies.xz'))
 					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														 'http://www.vuplus-community.net/rytec/rytecUK_SportMovies.xz'))
+														'http://www.vuplus-community.net/rytec/rytecUK_SportMovies.xz'))
 					f.write('{}</group>\r\n'.format(2 * indent))
 					f.write('{}-->\r\n'.format(2 * indent))
 
@@ -1504,7 +1504,7 @@ class Config:
 				if provider.name:
 					self.providers[provider.name] = provider
 					provider_num += 1
-		except Exception as e:
+		except Exception:
 			msg = 'Corrupt config.xml file'
 			print(msg)
 			if DEBUG:
@@ -1569,17 +1569,17 @@ def get_parser_args(program_license, program_version_message):
 	# URL Based Setup
 	urlgroup = parser.add_argument_group('URL Based Setup')
 	urlgroup.add_argument('-m', '--m3uurl', dest='m3uurl', action='store',
-						  help='URL to download m3u data from (required)')
+						help='URL to download m3u data from (required)')
 	urlgroup.add_argument('-e', '--epgurl', dest='epgurl', action='store',
-						  help='URL source for XML TV epg data sources')
+						help='URL source for XML TV epg data sources')
 	# Provider based setup
 	providergroup = parser.add_argument_group('Provider Based Setup')
 	providergroup.add_argument('-n', '--providername', dest='providername', action='store',
-							   help='Host IPTV provider name (e.g. FAB/EPIC) (required)')
+							help='Host IPTV provider name (e.g. FAB/EPIC) (required)')
 	providergroup.add_argument('-u', '--username', dest='username', action='store',
-							   help='Your IPTV username (required)')
+							help='Your IPTV username (required)')
 	providergroup.add_argument('-p', '--password', dest='password', action='store',
-							   help='Your IPTV password (required)')
+							help='Your IPTV password (required)')
 	# Options
 	parser.add_argument('-i', '--iptvtypes', dest='iptvtypes', action='store_true',
 						help='Treat all stream references as IPTV stream type. (required for some enigma boxes)')
@@ -1713,8 +1713,8 @@ USAGE
 			else:
 				e2m3u2b_config.make_default_config(os.path.join(CFGPATH, 'config.xml'))
 				print('Please ensure correct command line options are passed to the program \n'
-					  'or populate the config file in {} \n'
-					  'for help use --help\n'.format(os.path.join(CFGPATH, 'config.xml')))
+					'or populate the config file in {} \n'
+					'for help use --help\n'.format(os.path.join(CFGPATH, 'config.xml')))
 				parser.print_usage()
 				sys.exit(1)
 

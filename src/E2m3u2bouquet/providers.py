@@ -1,7 +1,6 @@
 from __future__ import absolute_import, print_function
 
 import os
-import xml.etree.cElementTree as ET
 
 import six
 from Components.ActionMap import ActionMap
@@ -58,7 +57,7 @@ class E2m3u2b_Providers(Screen):
         self.activityTimer = eTimer()
         try:
             self.activityTimer_conn = self.activityTimer.timeout.connect(self.prepare)
-        except:
+        except Exception:
             self.activityTimer.timeout.get().append(self.prepare)
 
         self["actions"] = ActionMap(["ColorActions", "SetupActions", "MenuActions"],
@@ -115,12 +114,12 @@ class E2m3u2b_Providers(Screen):
         if provider.enabled:
             try:
                 pixmap = LoadPixmap(cached=True, path=resolveFilename(SCOPE_ACTIVE_SKIN, 'icons/lock_on.png'))
-            except:
+            except Exception:
                 pixmap = LoadPixmap(cached=True, path=resolveFilename(SCOPE_CURRENT_SKIN, 'skin_default/icons/lock_on.png'))
         else:
             try:
                 pixmap = LoadPixmap(cached=True, path=resolveFilename(SCOPE_ACTIVE_SKIN, 'icons/lock_off.png'))
-            except:
+            except Exception:
                 pixmap = LoadPixmap(cached=True, path=resolveFilename(SCOPE_CURRENT_SKIN, 'skin_default/icons/lock_off.png'))
 
         return (pixmap, str(provider.name), '')
@@ -177,7 +176,7 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
         self.activityTimer = eTimer()
         try:
             self.activityTimer_conn = self.activityTimer.timeout.connect(self.prepare)
-        except:
+        except Exception:
             self.activityTimer.timeout.get().append(self.prepare)
 
         self['actions'] = ActionMap(['SetupActions', 'ColorActions', 'VirtualKeyboardActions', 'MenuActions'],
@@ -256,7 +255,6 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
     def create_setup(self):
         self.editListEntry = None
         self.list = []
-        indent = '- '
 
         self.list.append(getConfigListEntry(_('Name:'), self.provider_name, _('Provider name')))
         self.list.append(getConfigListEntry(_('Delete:'), self.provider_delete, _('Delete provider {}').format(self.provider.name)))
@@ -292,7 +290,7 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
             # if an option is changed that has additional config options show or hide these options
             if isinstance(self['config'].getCurrent()[1], ConfigYesNo) or isinstance(self['config'].getCurrent()[1], ConfigSelection):
                 self.create_setup()
-        except:
+        except Exception:
             pass
 
     def keySave(self):
