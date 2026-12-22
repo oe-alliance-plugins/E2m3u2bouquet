@@ -38,8 +38,9 @@ from urllib.parse import urlparse, quote, unquote, parse_qs, quote_plus
 import requests
 
 try:
-	from . import __version__
+	from . import __version__, epgmatch
 except ImportError:  # started from the command line
+	import epgmatch
 	__version__ = 'command line'
 
 __all__ = []
@@ -82,12 +83,10 @@ SHORT_PLAYLIST_MIN = 50
 SHORT_PLAYLIST_DAYS = 2
 
 # files of a provider in the config folder
-PROVIDER_CONFIG_FILES = ('-sort-override.xml', '-sort-current.xml', '-known-channels.json', '-state.json')
+PROVIDER_CONFIG_FILES = ('-sort-override.xml', '-sort-current.xml', '-known-channels.json', '-state.json', '-epg-map.json', '-epg-channels.json')
 
-QUALITY_UHD = re.compile(r'\b(?:UHD|4K|8K|2160p?)\b', re.IGNORECASE)
-QUALITY_HD = re.compile(r'\b(?:F?HD|1080[pi]?|720p?)\b', re.IGNORECASE)
-QUALITY_ANY = re.compile(r'\b(?:UHD|4K|8K|2160p?|F?HD|1080[pi]?|720p?|SD|576[pi]?|HEVC|H\.?26[45]|HDR(?:10)?|RAW)\b', re.IGNORECASE)
-
+# hours the list with the channels of the EPG is used before it is loaded again
+EPG_CHANNELS_HOURS = 20
 
 class CLIError(Exception):
 	"""Generic exception to raise and log different fatal errors."""
@@ -234,7 +233,7 @@ def remove_provider_files(name):
 			os.remove(os.path.join(ENIGMAPATH, fname))
 	for fname in _get_provider_epg_files(name, names):
 		os.remove(os.path.join(EPGIMPORTPATH, fname))
-	for end in ('-known-channels.json', '-state.json'):
+	for end in ('-known-channels.json', '-state.json', '-epg-channels.json'):
 		if os.path.isfile(os.path.join(CFGPATH, name + end)):
 			os.remove(os.path.join(CFGPATH, name + end))
 
@@ -288,7 +287,7 @@ def get_category_title(cat, category_options):
 def get_service_title(channel):
 	"""Return the title override if set else the title
 	"""
-	return channel['nameOverride'] if channel.get('nameOverride', False) else channel['stream-name']
+	return channel.get('nameOverride') or channel.get('title') or channel['stream-name']
 
 
 def reload_bouquets():
@@ -396,6 +395,11 @@ class ProviderConfig:
 		self.remove_duplicates = False
 		self.quality_filter = ''
 		self.exclude_regex = ''
+		self.dvb_epg = False
+		self.epg_match = False
+		self.epg_countries = ''
+		self.clean_names = ''
+		self.name_rules = ''
 		self.last_provider_update = 0
 
 
@@ -712,7 +716,9 @@ class Provider:
 								x['nameOverride'] = override_channel.attrib.get('nameOverride', '')
 								x['categoryOverride'] = override_channel.attrib.get('categoryOverride', '')
 								# default to current values if attribute doesn't exist
-								x['tvg-id'] = override_channel.attrib.get('tvg-id', x['tvg-id'])
+								tvg_id = override_channel.attrib.get('tvg-id', x['tvg-id'])
+								x['tvg-id-override'] = tvg_id != x['tvg-id']
+								x['tvg-id'] = tvg_id
 								if override_channel.attrib.get('serviceRef', None) and self.config.sref_override:
 									x['serviceRef'] = override_channel.attrib.get('serviceRef', x['serviceRef'])
 									x['serviceRefOverride'] = True
@@ -1050,6 +1056,8 @@ class Provider:
 			self.parse_map_xmltvsources_xml()
 			# save xml mapping - should be after m3u parsing
 			self.save_map_xml()
+			self.clean_channel_names()
+			self.match_epg()
 
 			# Download picons
 			if self.config.picons:
@@ -1080,8 +1088,8 @@ class Provider:
 		return None
 
 	@staticmethod
-	def _xtream_request(account, action=None):
-		params = {'username': account['username'], 'password': account['password']}
+	def xtream_request(account, action=None, **options):
+		params = dict(options, username=account['username'], password=account['password'])
 		if action:
 			params['action'] = action
 		with requests.get(account['server'] + '/player_api.php', params=params, headers=myheaders, timeout=DOWNLOAD_TIMEOUT) as r:
@@ -1089,7 +1097,7 @@ class Provider:
 			return r.json()
 
 	def _xtream_list(self, account, action):
-		data = self._xtream_request(account, action)
+		data = self.xtream_request(account, action)
 		if isinstance(data, dict):  # some servers number the entries
 			data = data.values()
 		return [x for x in data or [] if isinstance(x, dict)]
@@ -1100,7 +1108,7 @@ class Provider:
 		account = self._get_xtream_account()
 		if account:
 			try:
-				info = self._xtream_request(account)
+				info = self.xtream_request(account)
 				if isinstance(info, dict) and isinstance(info.get('user_info'), dict):
 					return info['user_info']
 			except Exception as e:  # the message of the exception contains the login
@@ -1317,8 +1325,119 @@ class Provider:
 	@staticmethod
 	def _get_quality(name):
 		"""Return the name without the quality and the quality: 1 SD, 2 HD, 3 UHD"""
-		quality = 3 if QUALITY_UHD.search(name) else 2 if QUALITY_HD.search(name) else 1
-		return ''.join(x for x in QUALITY_ANY.sub(' ', name).lower() if x.isalnum() or x in '+&'), quality
+		return ''.join(x for x in epgmatch.QUALITY_ANY.sub(' ', name).lower() if x.isalnum() or x in '+&'), epgmatch.get_quality(name)
+
+	def _get_live_channels(self):
+		"""Return the channels of all live bouquets as lists"""
+		return [[x for x in self._dictchannels[cat] if not x['stream-name'].startswith('placeholder_')]
+				for cat in self._category_order if cat in self._dictchannels and self._category_options[cat].get('type', 'live') == 'live']
+
+	def clean_channel_names(self):
+		"""Shorten the names that are displayed. Everything else, e.g. the override file, uses the names of the playlist"""
+		rules = []
+		for rule in self.config.name_rules.split(';;'):
+			pattern, _sep, replacement = rule.partition('=>')
+			if pattern.strip():
+				try:
+					rules.append((re.compile(pattern.strip(), re.IGNORECASE), replacement.strip()))
+				except re.error as e:
+					print('[e2m3u2b] invalid rule for the names: ', e)
+		if not rules and not self.config.clean_names:
+			return
+		for channels in self._get_live_channels():
+			titles = []
+			for x in channels:
+				title = x['stream-name']
+				if self.config.clean_names in ('country', 'all'):
+					title = epgmatch.split_country(title, x['group-title'])[1]
+				for pattern, replacement in rules:
+					try:
+						title = pattern.sub(replacement, title)
+					except (re.error, IndexError):  # a group that does not exist
+						pass
+				titles.append(' '.join(title.split()) or x['stream-name'])
+			if self.config.clean_names in ('quality', 'all'):
+				short_titles = [epgmatch.remove_quality(title) for title in titles]
+				count = {}
+				for title in short_titles:
+					count[title.lower()] = count.get(title.lower(), 0) + 1
+				# "RTL HD" and "RTL SD" must not get the same name
+				titles = [short if short and count[short.lower()] == 1 else title for title, short in zip(titles, short_titles)]
+			for x, title in zip(channels, titles):
+				x['title'] = title
+
+	def _read_epg_channels(self, url):
+		"""Read the list with the channels at the start of an XMLTV file"""
+		path = get_local_path(url)
+		if path:
+			with open(path, 'rb') as f:
+				return epgmatch.read_xmltv_channels(iter(lambda: f.read(65536), b''))
+		with requests.get(url, headers=myheaders, timeout=DOWNLOAD_TIMEOUT, stream=True) as r:
+			r.raise_for_status()
+			return epgmatch.read_xmltv_channels(r.iter_content(65536))
+
+	def _get_epg_channels(self):
+		"""Return the ids and names of the channels of all EPG sources"""
+		self._update_status('----Reading the channels of the EPG----')
+		print('\n{}'.format(Status.message))
+		cache_file = os.path.join(CFGPATH, self._get_safe_provider_filename() + '-epg-channels.json')
+		feeds = [[url] for url in self._get_epg_feeds()] + list((self._xmltv_sources_list or {}).values())
+		# the addresses contain the login
+		source = hashlib.sha256(repr(feeds).encode('utf-8')).hexdigest()
+		cache = read_json(cache_file, {})
+		if cache.get('source') == source and 0 <= time.time() - to_int(cache.get('time')) < EPG_CHANNELS_HOURS * 3600:
+			return cache['channels']
+		channels = {}
+		complete = True
+		for urls in feeds:
+			for url in urls:
+				try:
+					found = self._read_epg_channels(url)
+				except Exception as e:  # the message of the exception contains the login
+					print('[e2m3u2b] unable to read the channels of the EPG: ', type(e).__name__)
+					continue
+				if found:
+					for channel_id, names in found.items():
+						channels.setdefault(channel_id, names)
+					break
+			else:
+				complete = False
+		if not complete and cache.get('source') == source:  # better old names than none
+			channels = dict(cache['channels'], **channels)
+		if channels:
+			write_file(cache_file, json.dumps({'source': source, 'time': int(time.time()) if complete else 0, 'channels': channels}, ensure_ascii=False))
+		return channels
+
+	def match_epg(self):
+		"""Use the EPG and picon of satellite channels and find missing ids of the EPG by name"""
+		assigned = read_json(os.path.join(CFGPATH, self._get_safe_provider_filename() + '-epg-map.json'), {})
+		if not (assigned or self.config.dvb_epg or self.config.epg_match):
+			return
+		countries = epgmatch.get_countries(self.config.epg_countries)
+		dvb_channels = epgmatch.get_dvb_index(epgmatch.read_dvb_channels(ENIGMAPATH)) if self.config.dvb_epg else {}
+		epg_channels = epgmatch.XmltvIndex(self._get_epg_channels(), countries) if self.config.epg_match else None
+		count = {'dvb': 0, 'epg': 0}
+		for x in (x for channels in self._get_live_channels() for x in channels):
+			if x.get('serviceRefOverride'):
+				continue
+			name, group = x['stream-name'], x['group-title']
+			choice = assigned.get(name)
+			dvb_ref = None
+			if choice is not None:  # assigned by the user
+				dvb_ref = choice.get('ref')
+				x['tvg-id'] = choice.get('id') or x['tvg-id']
+			elif dvb_channels and not x.get('panel-ref'):
+				dvb_ref = (epgmatch.find_dvb_channel(name, group, dvb_channels, countries) or (None, None))[1]
+			if dvb_ref:
+				x['serviceRef'] = '{}:{}'.format(x['stream-type'], dvb_ref.partition(':')[2])
+				x['dvb-epg'] = True
+				count['dvb'] += 1
+			elif choice is None and epg_channels and epg_channels.ids and not x.get('tvg-id-override') and x['tvg-id'].lower() not in epg_channels.ids:
+				epg_id = epg_channels.find(name, group)
+				if epg_id:
+					x['tvg-id'] = epg_id
+					count['epg'] += 1
+		print('[e2m3u2b] EPG of satellite channels: {dvb}, EPG found by name: {epg}'.format(**count))
 
 	def load_groups(self):
 		"""Return the bouquets of the playlist in the order of the override file"""
@@ -1484,6 +1603,7 @@ class Provider:
 									# have a match use the panels custom service ref
 									x['serviceRef'] = "{}:{}".format(x['stream-type'],
 																	self._panel_bouquet[m3u_stream_file])
+									x['panel-ref'] = True
 									continue
 						if not x.get('serviceRefOverride'):
 							# if service ref is not overridden in xml update
@@ -1939,8 +2059,8 @@ class Provider:
 							f.write('{}<!-- {} -->\n'.format(indent, xml_safe_comment(xml_escape(cat_title))))
 							for x in self._dictchannels[cat]:
 								if not x['stream-name'].startswith('placeholder_'):
-									tvg_id = x['tvg-id'] if x['tvg-id'] else get_service_title(x)
-									if x['enabled']:
+									tvg_id = x['tvg-id'] or x.get('nameOverride') or x['stream-name']
+									if x['enabled'] and not x.get('dvb-epg'):  # satellite channels have their own EPG
 										# force the epg channels to stream type '1'
 										epg_service_ref = x['serviceRef']
 										pos = epg_service_ref.find(':')
@@ -2082,6 +2202,16 @@ class Config:
 							provider.quality_filter = '' if child.text is None else child.text.strip()
 						if child.tag == 'excluderegex':
 							provider.exclude_regex = '' if child.text is None else child.text.strip()
+						if child.tag == 'dvbepg':
+							provider.dvb_epg = child.text == '1'
+						if child.tag == 'epgmatch':
+							provider.epg_match = child.text == '1'
+						if child.tag == 'epgcountries':
+							provider.epg_countries = '' if child.text is None else child.text.strip()
+						if child.tag == 'cleannames':
+							provider.clean_names = '' if child.text is None else child.text.strip()
+						if child.tag == 'namerules':
+							provider.name_rules = '' if child.text is None else child.text.strip()
 						if child.tag == 'lastproviderupdate':
 							provider.last_provider_update = 0 if child.text is None else child.text.strip()
 						provider.num = provider_num
@@ -2145,6 +2275,11 @@ class Config:
 					f.write('{}<removeduplicates>{}</removeduplicates><!-- Remove channels with the same name in a bouquet (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.remove_duplicates else '0'))
 					f.write('{}<qualityfilter><![CDATA[{}]]></qualityfilter><!-- no_sd = no SD channel if the bouquet has it in HD, no_uhd = no UHD channels -->\r\n'.format(2 * indent, provider.quality_filter))
 					f.write('{}<excluderegex><![CDATA[{}]]></excluderegex><!-- (Optional) Remove live channels whose name matches this regular expression -->\r\n'.format(2 * indent, provider.exclude_regex))
+					f.write('{}<dvbepg>{}</dvbepg><!-- Use the EPG and picon of the satellite channel with the same name (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.dvb_epg else '0'))
+					f.write('{}<epgmatch>{}</epgmatch><!-- Find the EPG of channels without a valid tvg-id by name (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.epg_match else '0'))
+					f.write('{}<epgcountries><![CDATA[{}]]></epgcountries><!-- (Optional) Countries of the own satellite channels and the EPG, e.g. DE, AT -->\r\n'.format(2 * indent, provider.epg_countries))
+					f.write('{}<cleannames>{}</cleannames><!-- Remove from the names of the channels: country, quality or all -->\r\n'.format(2 * indent, provider.clean_names))
+					f.write('{}<namerules><![CDATA[{}]]></namerules><!-- (Optional) Replace text in the names: regular expression=>new text;;regular expression=>new text -->\r\n'.format(2 * indent, provider.name_rules))
 					f.write('{}<lastproviderupdate>{}</lastproviderupdate><!-- Internal use -->\r\n'.format(2 * indent, provider.last_provider_update))
 					f.write('{}</supplier>\r\n'.format(indent))
 				f.write('</config>\r\n')

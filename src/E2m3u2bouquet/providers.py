@@ -136,13 +136,17 @@ class E2m3u2b_Providers(Screen):
             self.session.openWithCallback(self.provider_config_callback, E2m3u2b_Providers_Config, self.e2m3u2b_config, provider)
 
     def key_menu(self):
-        if self.get_selected():
-            self.session.openWithCallback(self.menu_callback, ChoiceBox, title=self.get_selected().name, list=[
+        provider = self.get_selected()
+        choices = []
+        if provider:
+            choices = [
                 (_('Update only this provider'), self.key_update),
                 (_('Select and sort bouquets'), self.key_groups),
                 (_('Account information'), self.key_account),
+                (_('Assign the EPG of the channels'), self.key_channels),
                 (_('Update even if most channels are missing'), self.key_force_update),
-            ])
+            ]
+        self.session.openWithCallback(self.menu_callback, ChoiceBox, title=provider.name if provider else _('Providers'), list=choices)
 
     def menu_callback(self, choice=None):
         if choice:
@@ -167,6 +171,10 @@ class E2m3u2b_Providers(Screen):
     def groups_callback(self, changed=False):
         if changed:
             self.session.open(MessageBox, _('The selection is used at the next update of the bouquets.'), MessageBox.TYPE_INFO, timeout=5)
+
+    def key_channels(self):
+        from .channels import E2m3u2b_Channels
+        self.session.openWithCallback(self.groups_callback, E2m3u2b_Channels, self.get_selected())
 
     def key_account(self):
         provider = self.get_selected()
@@ -337,6 +345,16 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
         self.provider_quality_filter.value = self.provider.quality_filter
         self.provider_exclude_regex = ConfigText(default='', fixed_size=False, visible_width=20)
         self.provider_exclude_regex.value = self.provider.exclude_regex
+        self.provider_dvb_epg = ConfigYesNo(default=False)
+        self.provider_dvb_epg.value = self.provider.dvb_epg
+        self.provider_epg_match = ConfigYesNo(default=False)
+        self.provider_epg_match.value = self.provider.epg_match
+        self.provider_epg_countries = ConfigText(default='', fixed_size=False, visible_width=20)
+        self.provider_epg_countries.value = self.provider.epg_countries
+        self.provider_clean_names = ConfigSelection(default='', choices=[('', _('off')), ('country', _('country')), ('quality', _('quality')), ('all', _('country and quality'))])
+        self.provider_clean_names.value = self.provider.clean_names
+        self.provider_name_rules = ConfigText(default='', fixed_size=False, visible_width=20)
+        self.provider_name_rules.value = self.provider.name_rules
         self.create_setup()
         self['pleasewait'].hide()
         self['actions'].setEnabled(True)
@@ -363,6 +381,11 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
                 self.list.append(getConfigListEntry(_('Use Xtream API:'), self.provider_xtream_api, _('Faster with large playlists of Xtream Codes servers (address with get.php). Live channels and movies only, series need the playlist. If it fails the playlist is used')))
                 self.list.append(getConfigListEntry(_('Bouquets in one folder:'), self.provider_bouquet_folder, _('Put all bouquets of this provider into one bouquet')))
                 self.list.append(getConfigListEntry(_('Bouquet with new channels:'), self.provider_new_bouquet, _('Create a bouquet with the channels the provider has added in the last 7 days')))
+                self.list.append(getConfigListEntry(_('EPG and picon of satellite channels:'), self.provider_dvb_epg, _('Channels with the same name as a satellite, cable or terrestrial channel in your bouquets use its EPG and picon. Such channels are not part of the EPG import')))
+                self.list.append(getConfigListEntry(_('Find the EPG by name:'), self.provider_epg_match, _('Find the EPG of channels whose id is missing or wrong by their name. The start of the EPG file is downloaded for this')))
+                if self.provider_dvb_epg.value or self.provider_epg_match.value:
+                    self.list.append(getConfigListEntry(_('Countries for the EPG:'), self.provider_epg_countries, _('Countries of your satellite channels, e.g. DE, AT. Leave it empty to use the ones of the language of the receiver')))
+                self.list.append(getConfigListEntry(_('Remove from the names:'), self.provider_clean_names, _('Shorten the names of the channels: "DE: RTL HD" becomes "RTL HD", "DE: RTL" or "RTL". The quality stays if a bouquet has a channel in several qualities')))
                 if self.provider_settings_level.value == 'expert':
                     self.list.append(getConfigListEntry(_('All IPTV type:'), self.provider_iptv_types, _('Normally should be left disabled. Setting to enabled may allow recording on some boxes. If you playback issues (e.g. stuttering on channels) set back to disabled')))
                     self.list.append(getConfigListEntry(_('TV Stream Type:'), self.provider_streamtype_tv, _('Stream type for TV services')))
@@ -373,6 +396,7 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
                     self.list.append(getConfigListEntry(_('Remove duplicate channels:'), self.provider_remove_duplicates, _('Keep only the first of several channels with the same name in a bouquet')))
                     self.list.append(getConfigListEntry(_('Quality filter:'), self.provider_quality_filter, _('Remove SD channels if the same bouquet contains them in HD or UHD, or remove all UHD channels')))
                     self.list.append(getConfigListEntry(_('Remove channels (regex):'), self.provider_exclude_regex, _('Live channels are removed if their name matches this regular expression, e.g. ^###|PPV')))
+                    self.list.append(getConfigListEntry(_('Replace in names (regex):'), self.provider_name_rules, _('Regular expression=>new text, several separated by ;; e.g. ^VIP =>;;Fernsehen=>TV')))
 
         self['config'].list = self.list
         self['config'].setList(self.list)
@@ -431,6 +455,11 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
         self.provider.remove_duplicates = self.provider_remove_duplicates.value
         self.provider.quality_filter = self.provider_quality_filter.value
         self.provider.exclude_regex = self.provider_exclude_regex.value
+        self.provider.dvb_epg = self.provider_dvb_epg.value
+        self.provider.epg_match = self.provider_epg_match.value
+        self.provider.epg_countries = self.provider_epg_countries.value.strip()
+        self.provider.clean_names = self.provider_clean_names.value
+        self.provider.name_rules = self.provider_name_rules.value
 
         # disable provider if no m3u url
         if not self.provider_m3u_url.value:
