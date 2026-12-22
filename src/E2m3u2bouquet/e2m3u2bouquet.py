@@ -76,6 +76,14 @@ PICON_THREADS = 8
 NEW_CHANNEL_DAYS = 7
 KNOWN_CHANNEL_DAYS = 30
 
+# a playlist with less than this part of the channels of the last update is not used for some days
+SHORT_PLAYLIST_RATIO = 0.3
+SHORT_PLAYLIST_MIN = 50
+SHORT_PLAYLIST_DAYS = 2
+
+# files of a provider in the config folder
+PROVIDER_CONFIG_FILES = ('-sort-override.xml', '-sort-current.xml', '-known-channels.json', '-state.json')
+
 QUALITY_UHD = re.compile(r'\b(?:UHD|4K|8K|2160p?)\b', re.IGNORECASE)
 QUALITY_HD = re.compile(r'\b(?:F?HD|1080[pi]?|720p?)\b', re.IGNORECASE)
 QUALITY_ANY = re.compile(r'\b(?:UHD|4K|8K|2160p?|F?HD|1080[pi]?|720p?|SD|576[pi]?|HEVC|H\.?26[45]|HDR(?:10)?|RAW)\b', re.IGNORECASE)
@@ -141,18 +149,132 @@ def uninstaller():
 					os.remove(os.path.join(EPGIMPORTPATH, fname))
 		# bouquets.tv
 		print('Removing IPTV bouquets from bouquets.tv...')
-		os.rename(os.path.join(ENIGMAPATH, 'bouquets.tv'), os.path.join(ENIGMAPATH, 'bouquets.tv.bak'))
-		tvfile = open(os.path.join(ENIGMAPATH, 'bouquets.tv'), 'w+', encoding='utf-8', errors='surrogateescape')
-		bakfile = open(os.path.join(ENIGMAPATH, 'bouquets.tv.bak'), encoding='utf-8', errors='surrogateescape')
-		for line in bakfile:
-			if '.suls_iptv_' not in line:
-				tvfile.write(line)
-		bakfile.close()
-		tvfile.close()
+		write_bouquet_index([line for line in read_bouquet_index() if '.suls_iptv_' not in line])
+		# the next playlist may have any size
+		if os.path.isdir(CFGPATH):
+			for fname in os.listdir(CFGPATH):
+				if fname.endswith('-state.json'):
+					os.remove(os.path.join(CFGPATH, fname))
 	except Exception:
 		print('Unable to uninstall')
 		raise
 	print('----Uninstall complete----')
+
+
+def write_file(path, text):
+	"""Replace a file in one step, it is never half written after a power failure"""
+	with open(path + '.new', 'w', encoding='utf-8', errors='surrogateescape', newline='') as f:
+		f.write(text)
+		f.flush()
+		os.fsync(f.fileno())
+	os.replace(path + '.new', path)
+
+
+def read_json(path, default=None):
+	"""Return the dict of a json file, default if there is none"""
+	try:
+		with open(path, encoding='utf-8') as f:
+			data = json.load(f)
+	except (OSError, ValueError):
+		return default
+	return data if isinstance(data, dict) else default
+
+
+def read_bouquet_index():
+	"""Return the lines of bouquets.tv"""
+	try:
+		with open(os.path.join(ENIGMAPATH, 'bouquets.tv'), encoding='utf-8', errors='surrogateescape') as f:
+			return f.readlines()
+	except FileNotFoundError:
+		return []
+
+
+def write_bouquet_index(lines):
+	"""Write bouquets.tv if it has changed and keep the previous one as bouquets.tv.bak"""
+	old_lines = read_bouquet_index()
+	if lines != old_lines:
+		path = os.path.join(ENIGMAPATH, 'bouquets.tv')
+		if old_lines:
+			write_file(path + '.bak', ''.join(old_lines))
+		write_file(path, ''.join(lines))
+
+
+def get_provider_names():
+	"""Names of all providers of the config file as they are used in file names"""
+	config_file = os.path.join(CFGPATH, 'config.xml')
+	providers = Config()
+	if os.path.isfile(config_file):
+		providers.read_config(config_file)
+	return [get_safe_filename(x.name, 'provider{}'.format(x.num)) for x in providers.providers.values()]
+
+
+def is_provider_bouquet(text, name, names):
+	"""Is this the file name or the index line of a bouquet of the provider? "Sky" and "Sky 2" start the same"""
+	_start, found, rest = text.partition('userbouquet.suls_iptv_')
+	return bool(found) and rest.startswith(name + '_') and not any(
+		len(other) > len(name) and other.startswith(name + '_') and rest.startswith(other + '_') for other in names)
+
+
+def _get_provider_epg_files(name, names):
+	"""Files of a provider for the EPG-Importer"""
+	if not os.path.isdir(EPGIMPORTPATH):
+		return []
+	others = tuple('suls_iptv_{}{}'.format(other, end) for other in names if len(other) > len(name) for end in ('.', '_'))
+	start = 'suls_iptv_{}'.format(name)
+	return [fname for fname in os.listdir(EPGIMPORTPATH) if fname in (start + '_channels.xml', start + '.sources.xml')
+			or fname.startswith(start + '_-_') and not fname.startswith(others)]
+
+
+def remove_provider_files(name):
+	"""Remove the bouquets and the EPG sources of a provider, name as used in file names. The override file is kept"""
+	names = get_provider_names()
+	write_bouquet_index([line for line in read_bouquet_index() if not is_provider_bouquet(line, name, names)])
+	for fname in os.listdir(ENIGMAPATH):
+		if is_provider_bouquet(fname, name, names):
+			os.remove(os.path.join(ENIGMAPATH, fname))
+	for fname in _get_provider_epg_files(name, names):
+		os.remove(os.path.join(EPGIMPORTPATH, fname))
+	for end in ('-known-channels.json', '-state.json'):
+		if os.path.isfile(os.path.join(CFGPATH, name + end)):
+			os.remove(os.path.join(CFGPATH, name + end))
+
+
+def rename_provider_files(old, new):
+	"""Rename the bouquets, EPG sources and settings of a provider, names as used in file names"""
+	if old == new:
+		return
+	names = get_provider_names()
+	for end in PROVIDER_CONFIG_FILES:
+		source, target = (os.path.join(CFGPATH, name + end) for name in (old, new))
+		if os.path.isfile(source) and not os.path.exists(target):
+			os.rename(source, target)
+
+	bouquets = {}
+	for fname in os.listdir(ENIGMAPATH):
+		if is_provider_bouquet(fname, old, names):
+			bouquets[fname] = fname.replace('suls_iptv_' + old, 'suls_iptv_' + new, 1)
+	if any(os.path.exists(os.path.join(ENIGMAPATH, fname)) for fname in bouquets.values()):
+		remove_provider_files(old)  # there are already bouquets with the new name
+		return
+
+	def rename_links(line):
+		if is_provider_bouquet(line, old, names):
+			return line.replace('userbouquet.suls_iptv_' + old, 'userbouquet.suls_iptv_' + new, 1)
+		return line
+
+	# first the new files, then the index, then remove the old files: the index always fits
+	for source, target in bouquets.items():
+		with open(os.path.join(ENIGMAPATH, source), encoding='utf-8', errors='surrogateescape') as f:
+			write_file(os.path.join(ENIGMAPATH, target), ''.join(rename_links(line) for line in f))
+	write_bouquet_index([rename_links(line) for line in read_bouquet_index()])
+	for source in bouquets:
+		os.remove(os.path.join(ENIGMAPATH, source))
+	for fname in _get_provider_epg_files(old, names):
+		with open(os.path.join(EPGIMPORTPATH, fname), encoding='utf-8') as f:
+			text = f.read()
+		write_file(os.path.join(EPGIMPORTPATH, fname.replace('suls_iptv_' + old, 'suls_iptv_' + new, 1)),
+				text.replace('suls_iptv_{}_channels.xml'.format(old), 'suls_iptv_{}_channels.xml'.format(new)))
+		os.remove(os.path.join(EPGIMPORTPATH, fname))
 
 
 def get_category_title(cat, category_options):
@@ -241,6 +363,7 @@ def get_safe_filename(filename, fallback=''):
 class Status:
 	is_running = False
 	message = ''
+	warnings = []  # of the last update
 
 
 class ProviderConfig:
@@ -287,6 +410,8 @@ class Provider:
 		self._category_options = {}
 		self._dictchannels = OrderedDict()
 		self._xmltv_sources_list = None
+		self._bouquet_files = set()
+		self.accept_short_playlist = False
 		self.config = config
 
 	def _download_picon_file(self, channel):
@@ -636,36 +761,34 @@ class Provider:
 	def _save_bouquet_index_entries(self, iptv_bouquets):
 		"""Add to the main bouquets.tv file
 		"""
-		# get current bouquets indexes
-		current_bouquet_indexes = self._get_current_bouquet_indexes()
-
 		if iptv_bouquets:
-			with open(os.path.join(ENIGMAPATH, 'bouquets.tv'), 'w', encoding='utf-8', errors='surrogateescape') as f:
-				f.write('#NAME Bouquets (TV)\n')
-				if self.config.bouquet_top:
-					for bouquet in iptv_bouquets:
-						f.write(bouquet)
-					for bouquet in current_bouquet_indexes:
-						f.write(bouquet)
-				else:
-					for bouquet in current_bouquet_indexes:
-						f.write(bouquet)
-					for bouquet in iptv_bouquets:
-						f.write(bouquet)
+			current_bouquets = self._get_current_bouquet_indexes()
+			if self.config.bouquet_top:
+				bouquets = iptv_bouquets + current_bouquets
+			else:
+				bouquets = current_bouquets + iptv_bouquets
+			write_bouquet_index(['#NAME Bouquets (TV)\n'] + bouquets)
 
 	def _get_current_bouquet_indexes(self):
 		"""Get all the bouquet indexes except this provider
 		"""
-		current_bouquets_indexes = []
+		name = self._get_safe_provider_filename()
+		names = get_provider_names()
+		return [line if line.endswith('\n') else line + '\n' for line in read_bouquet_index()
+				if not line.startswith('#NAME') and not is_provider_bouquet(line, name, names)]
 
-		with open(os.path.join(ENIGMAPATH, 'bouquets.tv'), 'r', encoding='utf-8', errors='surrogateescape') as f:
-			for line in f:
-				if line.startswith('#NAME'):
-					continue
-				else:
-					if '.suls_iptv_{}_'.format(self._get_safe_provider_filename()) not in line:
-						current_bouquets_indexes.append(line)
-		return current_bouquets_indexes
+	def _open_bouquet(self, path):
+		"""Create a bouquet file and remember that it is in use"""
+		self._bouquet_files.add(os.path.basename(path))
+		return open(path, 'w', encoding='utf-8')
+
+	def _remove_old_bouquets(self):
+		"""Remove the bouquets of earlier updates that no longer exist"""
+		name = self._get_safe_provider_filename()
+		names = get_provider_names()
+		for fname in os.listdir(ENIGMAPATH):
+			if is_provider_bouquet(fname, name, names) and fname not in self._bouquet_files:
+				os.remove(os.path.join(ENIGMAPATH, fname))
 
 	def _create_all_channels_bouquet(self):
 		"""Create the Enigma2 all channels bouquet
@@ -684,7 +807,7 @@ class Provider:
 		if DEBUG:
 			print("Creating: {}".format(bouquet_filepath))
 
-		with open(bouquet_filepath, 'w+', encoding='utf-8') as f:
+		with self._open_bouquet(bouquet_filepath) as f:
 			f.write('#NAME {} - {}\n'.format(self.config.name, bouquet_name))
 
 			# write place holder channels (for channel numbering)
@@ -821,7 +944,9 @@ class Provider:
 					}
 					# check we have name and m3u values
 					if provider_tmp.get('name') and provider_tmp.get('m3u'):
+						old_name = self._get_safe_provider_filename()
 						self.config.name = provider_tmp['name']
+						rename_provider_files(old_name, self._get_safe_provider_filename())
 						self.config.m3u_url = provider_tmp['m3u']
 						self.config.epg_url = provider_tmp.get('epg', self.config.epg_url)
 						self.config.last_provider_update = int(time.time())
@@ -882,9 +1007,41 @@ class Provider:
 			# parse m3u file
 			self.parse_m3u()
 
+	def _get_state_file(self):
+		return os.path.join(CFGPATH, self._get_safe_provider_filename() + '-state.json')
+
+	def _is_playlist_plausible(self):
+		"""False if most of the channels are suddenly missing, the bouquets are kept then. A playlist that stays
+		short is used after some days
+		"""
+		now = int(time.time())
+		count = sum(1 for channels in self._dictchannels.values() for x in channels if x.get('category_type') != 'vod')
+		parsed = urlparse(self.config.m3u_url or '')
+		source = '{}{}'.format(parsed.netloc.rpartition('@')[2], parsed.path)
+		state = read_json(self._get_state_file(), {})
+		last = to_int(state.get('channels'))
+		short_since = to_int(state.get('short_since'))
+		if (not self.accept_short_playlist and state.get('source') == source and last >= SHORT_PLAYLIST_MIN
+				and count < last * SHORT_PLAYLIST_RATIO and (not short_since or now - short_since < SHORT_PLAYLIST_DAYS * 86400)):
+			state['short_since'] = short_since or now
+			plausible = False
+			message = '{}: only {} instead of {} channels, the bouquets are not changed'.format(self.config.name, count, last)
+			print('[e2m3u2b] {}'.format(message))
+			Status.warnings.append(message)
+		else:
+			state.update(source=source, channels=count, short_since=0)
+			plausible = True
+		write_file(self._get_state_file(), json.dumps(state))
+		return plausible
+
 	def process_provider(self):
 		self.prepare_config()
 		self.load_channels()
+		if not self._dictchannels:
+			Status.warnings.append('{}: no channels, the bouquets are not changed'.format(self.config.name))
+			return
+		if not self._is_playlist_plausible():
+			return
 		self.filter_channels()
 
 		if self._dictchannels:
@@ -1023,7 +1180,10 @@ class Provider:
 					if r.status_code == 200:
 						for chunk in r.iter_content(65536):
 							f.write(chunk)
-						downloaded = True
+						length = to_int(r.headers.get('Content-Length'))
+						downloaded = r.raw.tell() >= length
+						if not downloaded:
+							print('[e2m3u2b] m3u download incomplete: {} of {} bytes'.format(r.raw.tell(), length))
 			except Exception as e:
 				print('[e2m3u2b] m3u download error: ', type(e).__name__)
 		if downloaded:
@@ -1596,7 +1756,7 @@ class Provider:
 	def _create_folder_bouquet(self, iptv_bouquets):
 		"""Create a bouquet that contains the other bouquets of the provider"""
 		provider_filename = self._get_safe_provider_filename()
-		with open(os.path.join(ENIGMAPATH, 'userbouquet.suls_iptv_{}_.tv'.format(provider_filename)), 'w', encoding='utf-8') as f:
+		with self._open_bouquet(os.path.join(ENIGMAPATH, 'userbouquet.suls_iptv_{}_.tv'.format(provider_filename))) as f:
 			f.write('#NAME {}\n'.format(self.config.name))
 			f.writelines(iptv_bouquets)
 		return [self._get_bouquet_index_name('', provider_filename)]
@@ -1605,14 +1765,7 @@ class Provider:
 		"""Create a bouquet with the live channels the provider has added in the last days"""
 		provider_filename = self._get_safe_provider_filename()
 		known_file = os.path.join(CFGPATH, '{}-known-channels.json'.format(provider_filename))
-		known = None
-		try:
-			with open(known_file, encoding='utf-8') as f:
-				known = json.load(f)
-		except (OSError, ValueError):
-			pass
-		if not isinstance(known, dict):
-			known = None
+		known = read_json(known_file)
 
 		now = int(time.time())
 		channels = {}  # name: first and last time the channel was in the playlist
@@ -1633,12 +1786,11 @@ class Provider:
 		for key, times in (known or {}).items():
 			if key not in channels and times[1] > now - KNOWN_CHANNEL_DAYS * 86400:
 				channels[key] = times
-		with open(known_file, 'w', encoding='utf-8') as f:
-			json.dump(channels, f, ensure_ascii=False)
+		write_file(known_file, json.dumps(channels, ensure_ascii=False))
 
 		if not new:
 			return []
-		with open(os.path.join(ENIGMAPATH, 'userbouquet.suls_iptv_{}_-new-.tv'.format(provider_filename)), 'w', encoding='utf-8') as f:
+		with self._open_bouquet(os.path.join(ENIGMAPATH, 'userbouquet.suls_iptv_{}_-new-.tv'.format(provider_filename))) as f:
 			f.write('#NAME {} - New channels\n'.format(self.config.name))
 			for x in new:
 				self._save_bouquet_entry(f, x)
@@ -1649,11 +1801,7 @@ class Provider:
 		"""
 		self._update_status('----Creating bouquets----')
 		print('\n{}'.format(Status.message))
-		# clean old bouquets before writing new
-		if self._dictchannels:
-			for fname in os.listdir(ENIGMAPATH):
-				if 'userbouquet.suls_iptv_{}_'.format(self._get_safe_provider_filename()) in fname:
-					os.remove(os.path.join(ENIGMAPATH, fname))
+		self._bouquet_files = set()
 		iptv_bouquet_list = []
 
 		if self.config.all_bouquet:
@@ -1691,7 +1839,7 @@ class Provider:
 					print("Creating: {}".format(bouquet_filepath))
 
 				if cat not in vod_categories or self.config.multi_vod:
-					with open(bouquet_filepath, "w+", encoding='utf-8') as f:
+					with self._open_bouquet(bouquet_filepath) as f:
 						bouquet_name = '{} - {}'.format(self.config.name, cat_title)
 						if self._category_options[cat].get('type', 'live') == 'live':
 							if cat in self._category_options and self._category_options[cat].get('nameOverride', False):
@@ -1720,7 +1868,7 @@ class Provider:
 							channel_num += 1
 				elif not vod_category_output and not self.config.multi_vod:
 					# not multivod - output all the vod services in one file
-					with open(bouquet_filepath, "w+", encoding='utf-8') as f:
+					with self._open_bouquet(bouquet_filepath) as f:
 						bouquet_name = '{} - VOD'.format(self.config.name)
 						if 'VOD' in self._category_options and self._category_options['VOD'].get('nameOverride', False):
 							bouquet_name = self._category_options['VOD']['nameOverride']
@@ -1762,6 +1910,8 @@ class Provider:
 
 		# write the bouquets.tv indexes
 		self._save_bouquet_index_entries(iptv_bouquet_list)
+		if iptv_bouquet_list:
+			self._remove_old_bouquets()
 
 		self._update_status('bouquets created ...')
 		print(Status.message)
@@ -1955,7 +2105,7 @@ class Config:
 		indent = "  "
 
 		if self.providers:
-			with open(config_file, 'w', encoding='utf-8') as f:
+			with open(config_file + '.new', 'w', encoding='utf-8', newline='') as f:
 				f.write('<!--\r\n')
 				f.write('{}E2m3u2bouquet supplier config file\r\n'.format(indent))
 				f.write('{}Add as many suppliers as required\r\n'.format(indent))
@@ -1998,6 +2148,9 @@ class Config:
 					f.write('{}<lastproviderupdate>{}</lastproviderupdate><!-- Internal use -->\r\n'.format(2 * indent, provider.last_provider_update))
 					f.write('{}</supplier>\r\n'.format(indent))
 				f.write('</config>\r\n')
+				f.flush()
+				os.fsync(f.fileno())
+			os.replace(config_file + '.new', config_file)
 		else:
 			# no providers delete config file
 			if os.path.isfile(os.path.join(CFGPATH, 'config.xml')):

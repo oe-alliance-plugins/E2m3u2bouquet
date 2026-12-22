@@ -123,7 +123,7 @@ class AutoStartTimer:
         print('[e2m3u2b] AutoStartTimer -> getStatus', file=log)
 
 
-def start_update(epgimport=None, provider_name=None):
+def start_update(epgimport=None, provider_name=None, accept_short_playlist=False):
     """Run m3u channel update for all providers or only for one
     """
     print('start_update called')
@@ -146,17 +146,18 @@ def start_update(epgimport=None, provider_name=None):
                 epgimport_sourcefiles.append(epgimport_sourcefilename)
 
         e2m3u2bouquet.Status.is_running = True
+        e2m3u2bouquet.Status.warnings = []
         if twisted.python.runtime.platform.supportsThreads():
-            d = threads.deferToThread(start_process_providers, providers_to_process, e2m3u2b_config)
+            d = threads.deferToThread(start_process_providers, providers_to_process, e2m3u2b_config, accept_short_playlist)
             d.addCallback(start_update_callback, epgimport_sourcefiles, int(time.time()), epgimport)
         else:
-            start_process_providers(providers_to_process, e2m3u2b_config)
+            start_process_providers(providers_to_process, e2m3u2b_config, accept_short_playlist)
             start_update_callback(None, epgimport_sourcefiles, int(time.time()), epgimport)
 
 
 def start_update_callback(result, epgimport_sourcefiles, start_time, epgimport=None):
     elapsed_secs = (int(time.time())) - start_time
-    msg = 'Finished bouquet update in {}s'.format(str(elapsed_secs))
+    msg = '\n'.join(['Finished bouquet update in {}s'.format(str(elapsed_secs))] + e2m3u2bouquet.Status.warnings)
     e2m3u2bouquet.Status.message = msg
     print('[e2m3u2b] {}'.format(msg), file=log)
 
@@ -172,18 +173,19 @@ def start_update_callback(result, epgimport_sourcefiles, start_time, epgimport=N
         epgimport.beginImport(longDescUntil=time.time() + (5 * 24 * 3600))
 
 
-def start_process_providers(providers_to_process, e2m3u2b_config):
+def start_process_providers(providers_to_process, e2m3u2b_config, accept_short_playlist=False):
     try:
-        process_providers(providers_to_process, e2m3u2b_config)
+        process_providers(providers_to_process, e2m3u2b_config, accept_short_playlist)
     finally:
         e2m3u2bouquet.Status.is_running = False
 
 
-def process_providers(providers_to_process, e2m3u2b_config):
+def process_providers(providers_to_process, e2m3u2b_config, accept_short_playlist=False):
     providers_updated = False
 
     for provider_config in providers_to_process:
         provider = e2m3u2bouquet.Provider(provider_config)
+        provider.accept_short_playlist = accept_short_playlist
 
         if int(time.time()) - int(provider.config.last_provider_update) > 21600:
             # wait at least 6 hours (21600s) between update checks

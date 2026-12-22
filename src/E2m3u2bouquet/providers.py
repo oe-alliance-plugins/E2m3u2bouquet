@@ -141,17 +141,21 @@ class E2m3u2b_Providers(Screen):
                 (_('Update only this provider'), self.key_update),
                 (_('Select and sort bouquets'), self.key_groups),
                 (_('Account information'), self.key_account),
+                (_('Update even if most channels are missing'), self.key_force_update),
             ])
 
     def menu_callback(self, choice=None):
         if choice:
             choice[1]()
 
-    def key_update(self):
+    def key_force_update(self):
+        self.key_update(True)
+
+    def key_update(self, accept_short_playlist=False):
         provider = self.get_selected()
         if provider and provider.enabled:
             from .menu import E2m3u2b_Update
-            self.session.open(E2m3u2b_Update, None, provider.name)
+            self.session.open(E2m3u2b_Update, None, provider.name, accept_short_playlist)
         elif provider:
             self.session.open(MessageBox, _('This provider is disabled.'), MessageBox.TYPE_INFO, timeout=5)
 
@@ -385,8 +389,17 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
         except Exception:
             pass
 
+    def is_updating(self):
+        """The files of a provider must not be changed while an update writes them"""
+        if e2m3u2bouquet.Status.is_running:
+            self.session.open(MessageBox, _("Update still in progress. Please wait."), MessageBox.TYPE_ERROR, timeout=10)
+        return e2m3u2bouquet.Status.is_running
+
     def keySave(self):
+        if self.is_updating():
+            return
         previous_name = self.provider.name
+        previous_file_name = self.get_file_name()
 
         # if delete is set to true or empty name show message box to confirm deletion
         if self.provider_name.value == '' or self.provider_delete.value:
@@ -427,6 +440,8 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
             # update provider dict key if name changed
             self.e2m3u2b_config.providers[self.provider_name.value] = self.e2m3u2b_config.providers.pop(previous_name)
             print('[e2m3u2b] Provider {} updated'.format(self.provider_name.value), file=log)
+            if previous_name != 'New':
+                self.change_files(e2m3u2bouquet.rename_provider_files, previous_file_name, self.get_file_name())
 
         # save xml config
         self.e2m3u2b_config.write_config()
@@ -462,9 +477,21 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
     def key_delete(self):
         self.session.openWithCallback(self.delete_confirm, MessageBox, _('Confirm deletion of provider {}').format(self.provider.name))
 
+    def get_file_name(self):
+        return e2m3u2bouquet.get_safe_filename(self.provider.name, 'provider{}'.format(self.provider.num))
+
+    def change_files(self, function, *args):
+        try:
+            function(*args)
+            e2m3u2bouquet.reload_bouquets()
+        except OSError as e:
+            print('[e2m3u2b] unable to change the files of the provider: ', e, file=log)
+
     def delete_confirm(self, result):
-        if not result:
+        if not result or self.is_updating():
             return
+        if self.provider.name != 'New':
+            self.change_files(e2m3u2bouquet.remove_provider_files, self.get_file_name())
         print('[e2m3u2b] Provider {} delete'.format(self.provider.name), file=log)
         self.e2m3u2b_config.providers.pop(self.provider.name, None)
         self.e2m3u2b_config.write_config()
