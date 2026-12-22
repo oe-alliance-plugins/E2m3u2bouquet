@@ -1,38 +1,14 @@
-# logging
-#
-# One can simply use
-# import log
-# print("Some text", file=log)
-# because the log unit looks enough like a file!
+"""Keeps the last messages for the log screen: print("Some text", file=log)"""
+from collections import deque
 import sys
-import threading
-from io import StringIO
 
-
-logfile = StringIO()
-# Need to make our operations thread-safe.
-mutex = threading.Lock()
+_parts = deque(maxlen=1000)  # print writes the text and the end of the line, that makes about 500 lines
 
 
 def write(data):
-    mutex.acquire()
-    try:
-        if logfile.tell() > 2000:
-            # Do a sort of 2k round robin
-            logfile.seek(0)
-        logfile.write(data)
-    finally:
-        mutex.release()
-    sys.stdout.write(data)
+	_parts.append(data)
+	sys.stdout.write(data)
 
 
 def getvalue():
-    mutex.acquire()
-    try:
-        pos = logfile.tell()
-        head = logfile.read()
-        logfile.seek(0)
-        tail = logfile.read(pos)
-    finally:
-        mutex.release()
-    return head + tail
+	return ''.join(_parts.copy())

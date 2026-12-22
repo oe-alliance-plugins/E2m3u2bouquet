@@ -1,68 +1,57 @@
 #!/usr/bin/env python3
+"""Enigma2 IPTV m3u to bouquet parser
 
+Copyright 2017 Dave Sully, Doug Mackay
+Licensed under GNU GENERAL PUBLIC LICENSE version 3
 """
-e2m3u2bouquet.e2m3u2bouquet -- Enigma2 IPTV m3u to bouquet parser
-
-@author:     Dave Sully, Doug Mackay
-@copyright:  2017 All rights reserved.
-@license:    GNU GENERAL PUBLIC LICENSE version 3
-@deffield    updated: Updated
-"""
-import time
-import sys
-import os
-import errno
-import json
-import re
-import unicodedata
-import datetime
+from argparse import ArgumentParser, RawDescriptionHelpFormatter
+from collections import OrderedDict
+from copy import copy
+import hashlib
 import io
+import json
+import os
+import queue
+import re
+import shutil
+import sys
 import tempfile
 import threading
-import hashlib
-import queue
-import socket
-from PIL import Image
-from collections import OrderedDict
+import time
+import unicodedata
+from urllib.parse import parse_qs, quote, quote_plus, unquote, urlparse
 import xml.etree.ElementTree as ET
+from xml.sax.saxutils import escape, unescape
+
+from PIL import Image
+import requests
+
 try:
 	from enigma import eDVBDB
 except ImportError:
 	eDVBDB = None
-from argparse import ArgumentParser
-from argparse import RawDescriptionHelpFormatter
-from xml.sax.saxutils import escape, unescape
-#from Components.config import config
-from urllib.parse import urlparse, quote, unquote, parse_qs, quote_plus
-
-import requests
 
 try:
-	from . import __version__, epgmatch
+	from . import _, epgmatch, log
 except ImportError:  # started from the command line
 	import epgmatch
-	__version__ = 'command line'
+	log = sys.stdout
 
-__all__ = []
-__date__ = '2017-06-04'
-__updated__ = '2026-12-22'
-
-DEBUG = 0
-
-#DEBUG = config.plugins.e2m3u2b.debug.value
-#def debugNotifier(configElement):
-#    global DEBUG
-#    DEBUG = configElement.value
-#config.plugins.e2m3u2b.debug.addNotifier(debugNotifier, initial_call=False)
-
-TESTRUN = 0
+	def _(text):
+		return text
 
 ENIGMAPATH = '/etc/enigma2/'
 EPGIMPORTPATH = '/etc/epgimport/'
 CFGPATH = os.path.join(ENIGMAPATH, 'e2m3u2bouquet/')
 PICONSPATH = '/usr/share/enigma2/picon/'
-IMPORTED = False
-PLACEHOLDER_SERVICE = '#SERVICE 1:832:d:0:0:0:0:0:0:0:'
+
+PLACEHOLDER_SERVICE = '#SERVICE 1:832:d:0:0:0:0:0:0:0:'  # not displayed but counted for the channel numbers
+MARKER = '#SERVICE 1:64:0:0:0:0:0:0:0:0:\n#DESCRIPTION {}\n'
+BOUQUET_LINE = '#SERVICE 1:7:1:0:0:0:0:0:0:0:FROM BOUQUET "{}" ORDER BY bouquet\n'
+FAVOURITES_BOUQUET = 'userbouquet.suls_iptv_.favourites.tv'  # no provider name contains a dot
+
+STREAM_URL = re.compile(r'(?:https?|rtmp|rtsp):')
+VOD_M3U8 = re.compile(r'\.(?:mp4|mkv|avi)\.m3u8$', re.IGNORECASE)
 
 myheaders = {
 	'User-Agent': 'Mozilla/5.0 (Windows NT 6.1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.113 Safari/537.36',
@@ -72,6 +61,9 @@ myheaders = {
 DOWNLOAD_TIMEOUT = (10, 120)
 PICON_TIMEOUT = (5, 15)
 PICON_THREADS = 8
+
+# hours between two requests for new data of a provider
+PROVIDER_UPDATE_HOURS = 6
 
 # days a channel stays in the bouquet with the new channels, days a missing channel is remembered
 NEW_CHANNEL_DAYS = 7
@@ -88,79 +80,53 @@ PROVIDER_CONFIG_FILES = ('-sort-override.xml', '-sort-current.xml', '-known-chan
 # hours the list with the channels of the EPG is used before it is loaded again
 EPG_CHANNELS_HOURS = 20
 
-FAVOURITES_BOUQUET = 'userbouquet.suls_iptv_.favourites.tv'  # no provider name contains a dot
-
-
-class CLIError(Exception):
-	"""Generic exception to raise and log different fatal errors."""
-
-	def __init__(self, msg):
-		super().__init__(msg)
-		self.msg = "E: %s" % msg
-
-	def __str__(self):
-		return self.msg
-
-
-def display_welcome():
-	print('\n********************************')
-	print('Starting Enigma2 IPTV bouquets v{}'.format(__version__))
-	print(str(datetime.datetime.now()))
-	print("********************************\n")
-
-
-def display_end_msg():
-	print("\n********************************")
-	print("Enigma2 IPTV bouquets created ! ")
-	print("********************************")
-	print("\nTo enable EPG data")
-	print("Please open EPG-Importer plugin.. ")
-	print("Select sources and enable the new IPTV source")
-	print("(will be listed as under 'IPTV Bouquet Maker - E2m3u2bouquet')")
-	print("Save the selected sources, press yellow button to start manual import")
-	print("You can then set EPG-Importer to automatically import the EPG every day")
-
-
-def make_config_folder():
-	"""create config folder if it doesn't exist
-	"""
-	try:
-		os.makedirs(CFGPATH)
-	except OSError as e:  # race condition guard
-		if e.errno != errno.EEXIST:
-			raise
+MAPPING_HELP = '''<!--
+  E2m3u2bouquet Custom mapping file
+  Rearrange bouquets or channels in the order you wish
+  Disable bouquets or channels by setting enabled to "false"
+  Map DVB EPG to IPTV by changing channel serviceRef attribute to match DVB service reference
+  Map XML EPG to different feed by changing channel tvg-id attribute
+  Rename this file as {}-sort-override.xml for changes to apply
+-->
+'''
+MAPPING_SOURCES_EXAMPLE = '''    <!-- Example Config
+    <group id="UK - Freeview (xz)">
+      <url>http://www.xmltvepg.nl/rytecUK_Basic.xz</url>
+    </group>
+    -->
+'''
+CONFIG_HELP = '''<!--
+  E2m3u2bouquet supplier config file
+  Add as many suppliers as required
+  this config file will be used and the relevant bouquets set up for all suppliers entered
+  0 = No/False
+  1 = Yes/True
+  For elements with <![CDATA[]] enter value between empty brackets e.g. <![CDATA[mypassword]]>
+-->'''
 
 
 def uninstaller():
-	"""Clean up routine to remove any previously made changes
-	"""
-	print('----Running uninstall----')
-	try:
-		# Bouquets
-		print('Removing old IPTV bouquets...')
-		for fname in os.listdir(ENIGMAPATH):
-			if 'userbouquet.suls_iptv_' in fname:
-				os.remove(os.path.join(ENIGMAPATH, fname))
-			elif 'bouquets.tv.bak' in fname:
-				os.remove(os.path.join(ENIGMAPATH, fname))
-		# Custom Channels and sources
-		print('Removing IPTV custom channels...')
-		if os.path.isdir(EPGIMPORTPATH):
-			for fname in os.listdir(EPGIMPORTPATH):
-				if 'suls_iptv_' in fname:
-					os.remove(os.path.join(EPGIMPORTPATH, fname))
-		# bouquets.tv
-		print('Removing IPTV bouquets from bouquets.tv...')
-		write_bouquet_index([line for line in read_bouquet_index() if '.suls_iptv_' not in line])
-		# the next playlist may have any size
-		if os.path.isdir(CFGPATH):
-			for fname in os.listdir(CFGPATH):
-				if fname.endswith('-state.json'):
-					os.remove(os.path.join(CFGPATH, fname))
-	except Exception:
-		print('Unable to uninstall')
-		raise
-	print('----Uninstall complete----')
+	"""Remove all bouquets and EPG sources of the plugin"""
+	print('[e2m3u2b] removing the bouquets and EPG sources', file=log)
+	for fname in os.listdir(ENIGMAPATH):
+		if 'userbouquet.suls_iptv_' in fname or 'bouquets.tv.bak' in fname:
+			os.remove(os.path.join(ENIGMAPATH, fname))
+	if os.path.isdir(EPGIMPORTPATH):
+		for fname in os.listdir(EPGIMPORTPATH):
+			if 'suls_iptv_' in fname:
+				os.remove(os.path.join(EPGIMPORTPATH, fname))
+	write_bouquet_index([line for line in read_bouquet_index() if '.suls_iptv_' not in line])
+	# the next playlist may have any size
+	if os.path.isdir(CFGPATH):
+		for fname in os.listdir(CFGPATH):
+			if fname.endswith('-state.json'):
+				os.remove(os.path.join(CFGPATH, fname))
+
+
+def debug(*args):
+	"""Print details if the debug mode is on, never addresses or logins"""
+	if Status.debug:
+		print('[e2m3u2b]', *args, file=log)
 
 
 def write_file(path, text):
@@ -203,11 +169,9 @@ def write_bouquet_index(lines):
 
 def get_provider_names():
 	"""Names of all providers of the config file as they are used in file names"""
-	config_file = os.path.join(CFGPATH, 'config.xml')
-	providers = Config()
-	if os.path.isfile(config_file):
-		providers.read_config(config_file)
-	return [get_safe_filename(x.name, 'provider{}'.format(x.num)) for x in providers.providers.values()]
+	config = Config()
+	config.read_config()
+	return [x.get_file_name() for x in config.providers.values()]
 
 
 def is_provider_bouquet(text, name, names):
@@ -280,28 +244,28 @@ def rename_provider_files(old, new):
 
 
 def get_category_title(cat, category_options):
-	"""Return the title override if set else the title
-	"""
-	if cat in category_options:
-		return category_options[cat]['nameOverride'] if category_options[cat].get('nameOverride', False) else cat
-	return cat
+	"""Return the title of the override file if there is one"""
+	return category_options.get(cat, {}).get('nameOverride') or cat
 
 
 def get_service_title(channel):
-	"""Return the title override if set else the title
-	"""
+	"""Return the title of the override file, else the shortened name, else the name of the playlist"""
 	return channel.get('nameOverride') or channel.get('title') or channel['stream-name']
 
 
+def is_placeholder(channel):
+	"""Is this an empty entry of the override file?"""
+	return channel['stream-name'].startswith('placeholder_')
+
+
 def reload_bouquets():
-	if not TESTRUN:
-		print("\n----Reloading bouquets----")
-		if eDVBDB:
-			eDVBDB.getInstance().reloadBouquets()
-			print("bouquets reloaded...")
-		else:
-			os.system("wget -qO - http://127.0.0.1/web/servicelistreload?mode=2 > /dev/null 2>&1 &")
-			print("bouquets reloaded...")
+	if eDVBDB:
+		eDVBDB.getInstance().reloadBouquets()
+	else:  # command line
+		try:
+			requests.get('http://127.0.0.1/web/servicelistreload?mode=2', timeout=10)
+		except requests.RequestException as e:
+			print('[e2m3u2b] unable to reload the bouquets: ', type(e).__name__, file=log)
 
 
 def to_int(value, default=0):
@@ -360,17 +324,22 @@ def open_playlist(path):
 
 
 def xml_escape(string):
-	return escape(string, {'"': '&quot;', "'": "&apos;"})
+	"""Escape a text for xml, control characters are not allowed there"""
+	return escape(re.sub('[\x00-\x08\x0b\x0c\x0e-\x1f]', '', string), {'"': '&quot;', "'": "&apos;"})
+
+
+def xml_comment(string):
+	"""Can't have -- in xml comments"""
+	return '<!-- {} -->'.format(xml_escape(string).replace('--', '- - '))
+
+
+def cdata(string):
+	return '<![CDATA[{}]]>'.format(re.sub('[\x00-\x08\x0b\x0c\x0e-\x1f]', '', string).replace(']]>', ']]]]><![CDATA[>'))
 
 
 def xml_unescape(string):
 	"""Some playlists contain names and links that are already escaped for xml"""
 	return unescape(string, {'&quot;': '"', '&apos;': "'", '&#39;': "'"})
-
-
-def xml_safe_comment(string):
-	"""Can't have -- in xml comments"""
-	return string.replace('--', '- - ')
 
 
 def get_safe_filename(filename, fallback=''):
@@ -383,6 +352,7 @@ def get_safe_filename(filename, fallback=''):
 
 class Status:
 	is_running = False
+	debug = False
 	message = ''
 	warnings = []  # of the last update
 
@@ -424,10 +394,13 @@ class ProviderConfig:
 		self.name_rules = ''
 		self.last_provider_update = 0
 
+	def get_file_name(self):
+		"""Name of the provider as it is used in file names"""
+		return get_safe_filename(self.name, 'provider{}'.format(self.num))
+
 
 class Provider:
 	def __init__(self, config):
-		self._panel_bouquet_file = ''
 		self._panel_bouquet = {}
 		self._m3u_file = None
 		self._m3u_is_temp = False
@@ -435,380 +408,255 @@ class Provider:
 		self._category_order = []
 		self._category_options = {}
 		self._dictchannels = OrderedDict()
-		self._xmltv_sources_list = None
+		self._xmltv_sources_list = {}
 		self._bouquet_files = set()
+		self._mapping = None
 		self.accept_short_playlist = False
 		self.config = config
 
 	def _download_picon_file(self, channel):
 		logo_url = channel['tvg-logo']
-		if logo_url:
-			if not logo_url.startswith('http'):
-				logo_url = 'http://{}'.format(logo_url)
-			piconname = self._get_picon_name(channel)
-			picon_file_path = os.path.join(self.config.icon_path, piconname)
-			# .None: marker of a failed download
-			existingpicon = any(os.path.isfile(picon_file_path + ext) for ext in ('.png', '.None', ''))
-
-			if not existingpicon:
-				if DEBUG:
-					print("Picon file doesn't exist downloading")
-					print('PiconURL: {}'.format(logo_url))
-				else:
-					# Output some kind of progress indicator
-					if not IMPORTED:
-						# don't output when called from the plugin
-						sys.stdout.write('.')
-						sys.stdout.flush()
-				try:
-					r = requests.get(logo_url, headers=myheaders, allow_redirects=True, timeout=PICON_TIMEOUT)
-					if r.status_code == 200 and r.headers['Content-Type'].split(';')[0].lower().startswith("image/"):
-						with open(picon_file_path, 'wb') as f:
-							f.write(r.content)
-					else:
-						if DEBUG:
-							print('Download Picon - not an image, skipping')
-						self._picon_create_empty(picon_file_path)
-						return
-				except Exception as e:
-					if DEBUG:
-						print('Download picon error', e)
-					self._picon_create_empty(picon_file_path)
-					return
-				self._picon_post_processing(picon_file_path)
-
-	def _picon_create_empty(self, picon_file_path):
-		"""
-		create an empty picon so that we don't retry this picon
-		"""
-		open(picon_file_path + '.None', 'a').close()
-
-	def _picon_post_processing(self, picon_file_path):
-		"""Check type of image received and convert to png
-		if necessary
-		"""
-		# get image type
-		try:
-			with Image.open(picon_file_path) as image:
-				ext = ".{}".format(image.format.lower())
-		except Exception as e:
-			if DEBUG:
-				print('Picon post processing - not an image or no file', e, picon_file_path)
-			self._picon_create_empty(picon_file_path)
+		if not logo_url:
 			return
-		# if image but not png convert to png
-		if ext != '.png':
-			if DEBUG:
-				print('Converting Picon to png')
-			try:
-				Image.open(picon_file_path).save("{}.{}".format(picon_file_path, 'png'))
-			except Exception as e:
-				if DEBUG:
-					print('Picon post processing - unable to convert image', e)
-				self._picon_create_empty(picon_file_path)
-				return
-			try:
-				# remove non png file
-				os.remove(picon_file_path)
-			except Exception as e:
-				if DEBUG:
-					print('Picon post processing - unable to remove non png file', e)
-				return
-		else:
-			# rename to correct extension
-			try:
-				os.rename(picon_file_path, "{}{}".format(picon_file_path, ext))
-			except Exception as e:
-				if DEBUG:
-					print('Picon post processing - unable to rename file ', e)
+		if not logo_url.startswith('http'):
+			logo_url = 'http://{}'.format(logo_url)
+		path = os.path.join(self.config.icon_path, self._get_picon_name(channel))
+		# .None: marker of a failed download, it is not tried again
+		if any(os.path.isfile(path + ext) for ext in ('.png', '.None', '')):
+			return
+		try:
+			r = requests.get(logo_url, headers=myheaders, timeout=PICON_TIMEOUT)
+			if r.status_code != 200 or not r.headers['Content-Type'].lower().startswith('image/'):
+				raise ValueError('no image')
+			with open(path, 'wb') as f:
+				f.write(r.content)
+		except Exception as e:
+			debug('unable to download the picon: ', os.path.basename(path), type(e).__name__)
+			open(path + '.None', 'a').close()
+			return
+		self._picon_post_processing(path)
+
+	def _picon_post_processing(self, path):
+		"""Convert the downloaded image to png if necessary and add the extension"""
+		try:
+			with Image.open(path) as image:
+				is_png = image.format == 'PNG'
+				if not is_png:
+					# png has no CMYK, e.g. of a jpg
+					(image if image.mode in ('1', 'L', 'LA', 'P', 'RGB', 'RGBA') else image.convert('RGB')).save(path + '.png', 'PNG')
+			if is_png:
+				os.rename(path, path + '.png')
+			else:
+				os.remove(path)
+		except Exception as e:
+			debug('unable to convert the picon: ', os.path.basename(path), type(e).__name__)
+			for fname in (path, path + '.png'):
+				if os.path.isfile(fname):
+					os.remove(fname)
+			open(path + '.None', 'a').close()
 
 	def _get_picon_name(self, channel):
-		"""Convert the service name to a Picon Service Name
-		"""
+		"""Convert the service name to a Picon Service Name"""
 		name = unicodedata.normalize('NFKD', get_service_title(channel)).encode('ASCII', 'ignore').decode()
-		name = re.sub(r'[\W]', '', name.replace('&', 'and').replace('+', 'plus').replace('*', 'star').lower())
-		if not name:
-			# use SRP instead of SNP if name can't be used
-			name = channel['serviceRef'].replace(':', '_').upper()
-		return name
-
-	def _parse_panel_bouquet(self):
-		"""Check providers bouquet for custom service references
-		"""
-
-		if os.path.isfile(self._panel_bouquet_file):
-			with open(self._panel_bouquet_file, "r", encoding='utf-8', errors='ignore') as f:
-				for line in f:
-					if '#SERVICE' in line:
-						# get service ref values we need (dict value) and stream file (dict key)
-						service = line.strip().split(':')
-						if len(service) == 11:
-							pos = service[10].rfind('/')
-							if pos != -1 and (pos + 1 != len(service[10])):
-								key = service[10][pos + 1:]
-								value = ':'.join((service[1], service[2], service[3], service[4], service[5],
-												service[6], service[7], service[8], service[9]))
-								if value != '0:1:0:0:0:0:0:0:0':
-									# only add to dict if a custom service id is present
-									self._panel_bouquet[key] = value
-			if not DEBUG:
-				# remove panel bouquet file
-				os.remove(self._panel_bouquet_file)
+		name = re.sub(r'\W', '', name.replace('&', 'and').replace('+', 'plus').replace('*', 'star').lower())
+		# use SRP instead of SNP if name can't be used
+		return name or channel['serviceRef'].replace(':', '_').upper()
 
 	@staticmethod
 	def _new_service():
-		return {'tvg-id': '', 'tvg-name': '', 'tvg-logo': '', 'group-title': '', 'stream-name': '',
-				'category_type': 'live', 'has_archive': False,
-				'stream-url': '', 'enabled': True, 'nameOverride': '', 'categoryOverride': '',
-				'serviceRef': '', 'serviceRefOverride': False
-				}
+		return {'tvg-id': '', 'tvg-logo': '', 'group-title': '', 'stream-name': '', 'category_type': 'live',
+				'stream-url': '', 'enabled': True, 'nameOverride': '', 'categoryOverride': '', 'serviceRef': ''}
 
 	def _set_streamtypes_vodcats(self, service_dict):
-		"""Set the stream types and VOD categories
-		"""
-		parsed_stream_url = urlparse(service_dict['stream-url'])
-		root, ext = os.path.splitext(parsed_stream_url.path)
-
-		# check for vod streams ending .*.m3u8 e.g. 2345.mp4.m3u8
-		is_m3u8_vod = re.search(r'\.[^/]+\.m3u8$', parsed_stream_url.path)
-
-		if (parsed_stream_url.path.endswith('ts') or parsed_stream_url.path.endswith('.m3u8')) \
-				or not ext \
-				and not is_m3u8_vod:
-			self._set_stream_type(service_dict, False)
-		else:
-			service_dict['group-title'] = "VOD - {}".format(service_dict['group-title'])
-			self._set_stream_type(service_dict, True)
+		"""Set the stream type and the group of movies"""
+		path = urlparse(service_dict['stream-url']).path
+		# movies can also be streamed with HLS, e.g. 2345.mp4.m3u8
+		is_live = path.endswith(('ts', '.m3u8')) and not VOD_M3U8.search(path) or not os.path.splitext(path)[1]
+		if not is_live:
+			service_dict['group-title'] = 'VOD - {}'.format(service_dict['group-title'])
+			service_dict['tvg-logo'] = ''  # there are no picons for movies, playlists can have more than 100000 of them
+		self._set_stream_type(service_dict, not is_live)
 
 	def _set_stream_type(self, service_dict, is_vod):
 		if is_vod:
 			service_dict['category_type'] = 'vod'
-			service_dict['stream-type'] = '4097' if not self.config.streamtype_vod else str(self.config.streamtype_vod)
+			service_dict['stream-type'] = str(self.config.streamtype_vod or '4097')
 		else:
-			service_dict['stream-type'] = '4097' if self.config.iptv_types else '1'
-			if self.config.streamtype_tv:
-				# Set custom TV stream type if supplied - this overrides all_iptv_stream_types
-				service_dict['stream-type'] = str(self.config.streamtype_tv)
+			service_dict['stream-type'] = str(self.config.streamtype_tv or ('4097' if self.config.iptv_types else '1'))
+
+	def _is_live(self, cat):
+		return self._category_options.get(cat, {}).get('type', 'live') == 'live'
+
+	def _is_enabled(self, cat):
+		"""Is this bouquet enabled? VOD is the option for all bouquets with movies"""
+		return all(self._category_options.get(x, {}).get('enabled', True) for x in ([cat] if self._is_live(cat) else [cat, 'VOD']))
+
+	def _get_mapping(self):
+		"""Return the content of the override file, an empty element if there is none"""
+		if self._mapping is None:
+			self._mapping = ET.Element('mapping')
+			mapping_file = self._get_mapping_file()
+			if mapping_file:
+				try:
+					self._mapping = ET.parse(mapping_file).getroot()
+				except (OSError, ET.ParseError) as e:
+					self._add_warning(_('the override file is damaged and is not used'))
+					print('[e2m3u2b] override file: ', e, file=log)
+		return self._mapping
 
 	def _parse_map_bouquet_xml(self):
-		"""Check for bouquets within mapping override file and applies if found
-		"""
+		"""Read the bouquets of the override file, return their order"""
 		category_order = []
-		mapping_file = self._get_mapping_file()
-		if mapping_file:
-			self._update_status('----Parsing custom bouquet order----')
-			print('\n{}'.format(Status.message))
-
-			try:
-				tree = ET.ElementTree(file=mapping_file)
-				for node in tree.findall(".//category"):
-					dictoption = {}
-
-					category = node.attrib.get('name')
-					cat_title_override = node.attrib.get('nameOverride', '')
-					dictoption['nameOverride'] = cat_title_override
-					dictoption['enabled'] = node.attrib.get('enabled', True) == 'true'
-					dictoption['override'] = True
-					category_order.append(category)
-
-					# If this category is marked as custom and doesn't exist in self._dictchannels then add
-					is_custom_category = node.attrib.get('customCategory', False) == 'true'
-					if is_custom_category:
-						dictoption['customCategory'] = True
-						if category not in self._dictchannels:
-							self._dictchannels[category] = []
-
-					self._category_options[category] = dictoption
-
-				self._update_status('custom bouquet order applied...')
-				print(Status.message)
-			except Exception:
-				msg = 'Corrupt override.xml file'
-				print(msg)
-				if DEBUG:
-					raise
-
+		for node in self._get_mapping().iter('category'):
+			category = node.get('name')
+			if not category:
+				continue
+			options = {'nameOverride': node.get('nameOverride', ''), 'enabled': node.get('enabled', 'true') == 'true', 'override': True}
+			if node.get('customCategory') == 'true':
+				options['customCategory'] = True
+				self._dictchannels.setdefault(category, [])
+			self._category_options[category] = options
+			category_order.append(category)
 		return category_order
 
 	def _set_category_type(self):
-		"""set category type (live/vod)
-		"""
+		"""Set the type of the bouquets (live or vod), it is the one of the first channel"""
 		for cat in self._category_order:
-			if cat != 'VOD':
-				if self._dictchannels.get(cat):
-					if self._category_options.get(cat) is None:
-						dictoption = {'nameOverride': '', 'enabled': True, 'customCategory': False,
-									type: 'live'}
-						self._category_options[cat] = dictoption
-					# set category type (live/vod) to same as first stream in cat
-					self._category_options[cat]["type"] = self._dictchannels[cat][0].get("category_type", "live")
-			else:
-				if self._category_options.get(cat) is None:
-					dictoption = {'nameOverride': '', 'enabled': True, 'customCategory': False,
-								type: 'vod'}
-					self._category_options[cat] = dictoption
+			channels = self._dictchannels.get(cat)
+			if channels or cat == 'VOD':
+				options = self._category_options.setdefault(cat, {'nameOverride': '', 'enabled': True, 'customCategory': False})
+				if cat != 'VOD':
+					options['type'] = channels[0].get('category_type', 'live')
 
 	def _parse_map_channels_xml(self):
-		"""Check for channels within mapping override file and apply if found
-		"""
-		mapping_file = self._get_mapping_file()
-		if mapping_file:
-			self._update_status('----Parsing custom channel order, please be patient----')
-			print('\n{}'.format(Status.message))
+		"""Sort, move and change the channels as in the override file"""
+		nodes = list(self._get_mapping().iter('channel'))
+		if not nodes:  # only bouquets, e.g. from the selection screen
+			return
+		self._update_status(_('Applying the override file...'))
+		self._sort_channels(nodes)
 
-			try:
-				tree = ET.ElementTree(file=mapping_file)
-				if tree.find('.//channel') is None:  # only bouquets, e.g. from the selection screen
-					return
-				i = 0
-				for cat in self._dictchannels:
-					if self._category_options[cat].get('type', 'live') == 'live':
-						# Only override live (not vod) streams
-						sortedchannels = []
-						listchannels = []
+		by_name = {}
 
-						# find channels that are to be moved to this category (categoryOverride)
-						for node in tree.findall('.//channel[@categoryOverride="{}"]'.format(cat)):
-							node_name = node.attrib.get('name')
-							category = node.attrib.get('category')
-							channel_index = None
+		def find(category, name):
+			if category not in by_name:
+				by_name[category] = {}
+				for x in self._dictchannels.get(category, []):
+					by_name[category].setdefault(x['stream-name'], x)
+			return by_name[category].get(name)
 
-							# get index of channel in the current category
-							try:
-								channel_index = next((self._dictchannels[category].index(item) for item in self._dictchannels[category]
-													if item['stream-name'] == node_name), None)
-							except KeyError:
-								pass
+		for node in nodes:
+			x = find(node.get('categoryOverride'), node.get('name')) or find(node.get('category'), node.get('name'))
+			if not x or is_placeholder(x):
+				continue
+			if node.get('enabled') == 'false':
+				x['enabled'] = False
+			x['nameOverride'] = node.get('nameOverride', '')
+			x['categoryOverride'] = node.get('categoryOverride', '')
+			tvg_id = node.get('tvg-id', x['tvg-id'])
+			x['tvg-id-override'] = tvg_id != x['tvg-id']
+			x['tvg-id'] = tvg_id
+			if node.get('serviceRef') and self.config.sref_override:
+				x['serviceRef'] = node.get('serviceRef')
+				x['serviceRefOverride'] = True
+			# streamUrl is no longer written to the file but still used
+			x['stream-url'] = '' if node.get('clearStreamUrl') == 'true' else node.get('streamUrl', x['stream-url'])
 
-							if channel_index is not None:
-								# remove from existing category and add to new
-								self._dictchannels[cat].append(self._dictchannels[category].pop(channel_index))
-
-						for x in self._dictchannels[cat]:
-							listchannels.append(x['stream-name'])
-
-						for node in tree.findall('.//channel[@category="{}"]'.format(cat)):
-							# Check for placeholders, give unique name, insert into sorted channels and dictchannels[cat]
-							node_name = node.attrib.get('name')
-
-							if node_name == 'placeholder':
-								node_name = 'placeholder_' + str(i)
-								listchannels.append(node_name)
-								self._dictchannels[cat].append({'stream-name': node_name})
-								i += 1
-							sortedchannels.append(node_name)
-
-						sortedchannels.extend(listchannels)
-						# remove duplicates, keep order
-						listchannels = OrderedDict((x, True) for x in sortedchannels).keys()
-
-						# sort the channels by new order
-						channel_order_dict = {channel: index for index, channel in enumerate(listchannels)}
-						self._dictchannels[cat].sort(key=lambda x: channel_order_dict[x['stream-name']])
-				self._update_status('custom channel order applied...')
-				print(Status.message)
-
-				# apply overrides
-				channel_nodes = tree.iter('channel')
-				for override_channel in channel_nodes:
-					name = override_channel.attrib.get('name')
-					category = override_channel.attrib.get('category')
-					category_override = override_channel.attrib.get('categoryOverride')
-					channel_index = None
-					channels_list = None
-
-					if category_override:
-						# check if the channel has been moved to the new category
-						try:
-							channel_index = next((self._dictchannels[category_override].index(item) for item in self._dictchannels[category_override]
-											if item['stream-name'] == name), None)
-						except KeyError:
-							pass
-
-					if category_override and channel_index is not None:
-						channels_list = self._dictchannels.get(category_override)
-					else:
-						channels_list = self._dictchannels.get(category)
-
-					if channels_list is not None and name != 'placeholder':
-						for x in channels_list:
-							if x['stream-name'] == name:
-								if override_channel.attrib.get('enabled') == 'false':
-									x['enabled'] = False
-								x['nameOverride'] = override_channel.attrib.get('nameOverride', '')
-								x['categoryOverride'] = override_channel.attrib.get('categoryOverride', '')
-								# default to current values if attribute doesn't exist
-								tvg_id = override_channel.attrib.get('tvg-id', x['tvg-id'])
-								x['tvg-id-override'] = tvg_id != x['tvg-id']
-								x['tvg-id'] = tvg_id
-								if override_channel.attrib.get('serviceRef', None) and self.config.sref_override:
-									x['serviceRef'] = override_channel.attrib.get('serviceRef', x['serviceRef'])
-									x['serviceRefOverride'] = True
-								# streamUrl no longer output to xml file but we still check and process it
-								x['stream-url'] = override_channel.attrib.get('streamUrl', x['stream-url'])
-								clear_stream_url = override_channel.attrib.get('clearStreamUrl') == 'true'
-								if clear_stream_url:
-									x['stream-url'] = ''
-								break
-				self._update_status('custom overrides applied...')
-				print(Status.message)
-			except Exception:
-				msg = 'Corrupt override.xml file'
-				print(msg)
-				if DEBUG:
-					raise
+	def _sort_channels(self, nodes):
+		"""Move the channels to the bouquets of the override file and sort them, new channels are at the end"""
+		ordered = {}
+		moved = {}
+		for node in nodes:
+			ordered.setdefault(node.get('category'), []).append(node)
+			if node.get('categoryOverride'):
+				moved.setdefault(node.get('categoryOverride'), []).append(node)
+		placeholders = 0
+		for cat, channels in self._dictchannels.items():
+			if not self._is_live(cat):
+				continue
+			for node in moved.get(cat, []):
+				source = self._dictchannels.get(node.get('category'), [])
+				index = next((num for num, x in enumerate(source) if x['stream-name'] == node.get('name')), None)
+				if index is not None:
+					channels.append(source.pop(index))
+			order = {}
+			for node in ordered.get(cat, []):
+				name = node.get('name')
+				if name == 'placeholder':  # they need a unique name
+					name = 'placeholder_{}'.format(placeholders)
+					placeholders += 1
+					channels.append({'stream-name': name})
+				order.setdefault(name, len(order))
+			for x in channels:
+				order.setdefault(x['stream-name'], len(order))
+			channels.sort(key=lambda x: order[x['stream-name']])
 
 	def _get_mapping_file(self):
-		mapping_file = None
-		provider_safe_filename = self._get_safe_provider_filename()
-		search_path = [os.path.join(CFGPATH, provider_safe_filename + '-sort-override.xml'),
-					os.path.join(os.getcwd(), provider_safe_filename + '-sort-override.xml')]
-		for path in search_path:
-			if os.path.isfile(path):
-				mapping_file = path
-				break
-		return mapping_file
+		fname = self._get_safe_provider_filename() + '-sort-override.xml'
+		return next((path for path in (os.path.join(CFGPATH, fname), os.path.join(os.getcwd(), fname)) if os.path.isfile(path)), None)
 
 	def _save_bouquet_entry(self, f, channel):
-		"""Add service to bouquet file
-		"""
-		if not channel['stream-name'].startswith('placeholder_'):
-			title = get_service_title(channel)
-			url = channel['stream-url']
-			if url and channel.get('http-headers') and '#' not in url:
-				url = '{}#{}'.format(url, channel['http-headers'])
-			f.write("#SERVICE {}:{}:{}\n".format(channel['serviceRef'], quote(url), title))
-			f.write("#DESCRIPTION {}\n".format(title))
-		else:
+		"""Add service to bouquet file"""
+		if is_placeholder(channel):
 			f.write('{}\n'.format(PLACEHOLDER_SERVICE))
+			return
+		title = get_service_title(channel)
+		url = channel['stream-url']
+		if url and channel.get('http-headers') and '#' not in url:
+			url = '{}#{}'.format(url, channel['http-headers'])
+		f.write('#SERVICE {}:{}:{}\n#DESCRIPTION {}\n'.format(channel['serviceRef'], quote(url), title, title))
 
-	def _get_bouquet_index_name(self, cat_filename, provider_filename):
-		return ('#SERVICE 1:7:1:0:0:0:0:0:0:0:FROM BOUQUET "userbouquet.suls_iptv_{}_{}.tv" ORDER BY bouquet\n'
-				.format(provider_filename, cat_filename))
+	def _write_channels(self, f, channels, count):
+		"""Write the enabled channels and fill up with empty entries: the numbers of the next bouquet start with a full
+		hundred. count is the number of entries that are already written, the new one is returned
+		"""
+		for x in channels:
+			if x.get('enabled') or is_placeholder(x):
+				self._save_bouquet_entry(f, x)
+				count += 1
+		padding = -count % 100
+		f.write('{}\n'.format(PLACEHOLDER_SERVICE) * padding)
+		return count + padding
+
+	def _get_bouquet_filename(self, cat_filename):
+		return 'userbouquet.suls_iptv_{}_{}.tv'.format(self._get_safe_provider_filename(), cat_filename)
+
+	def _get_bouquet_index_name(self, cat_filename):
+		return BOUQUET_LINE.format(self._get_bouquet_filename(cat_filename))
 
 	def _save_bouquet_index_entries(self, iptv_bouquets):
-		"""Add to the main bouquets.tv file
-		"""
+		"""Add to the main bouquets.tv file"""
 		if iptv_bouquets:
 			current_bouquets = self._get_current_bouquet_indexes()
-			if self.config.bouquet_top:
-				bouquets = iptv_bouquets + current_bouquets
-			else:
-				bouquets = current_bouquets + iptv_bouquets
+			bouquets = iptv_bouquets + current_bouquets if self.config.bouquet_top else current_bouquets + iptv_bouquets
 			write_bouquet_index(['#NAME Bouquets (TV)\n'] + bouquets)
 
 	def _get_current_bouquet_indexes(self):
-		"""Get all the bouquet indexes except this provider
-		"""
+		"""Get all the bouquet indexes except this provider"""
 		name = self._get_safe_provider_filename()
 		names = get_provider_names()
 		return [line if line.endswith('\n') else line + '\n' for line in read_bouquet_index()
 				if not line.startswith('#NAME') and not is_provider_bouquet(line, name, names)]
 
-	def _open_bouquet(self, path):
+	def _open_bouquet(self, cat_filename, title):
 		"""Create a bouquet file and remember that it is in use"""
-		self._bouquet_files.add(os.path.basename(path))
-		return open(path, 'w', encoding='utf-8')
+		fname = self._get_bouquet_filename(cat_filename)
+		self._bouquet_files.add(fname)
+		f = open(os.path.join(ENIGMAPATH, fname), 'w', encoding='utf-8')
+		f.write('#NAME {}\n'.format(title))
+		return f
+
+	def _create_all_bouquet(self):
+		"""Create the bouquet with all live channels"""
+		cat_filename = get_safe_filename('{} All Channels'.format(self._get_safe_provider_filename()))
+		with self._open_bouquet(cat_filename, '{} - {}'.format(self.config.name, _('All channels'))) as f:
+			f.write('{}\n'.format(PLACEHOLDER_SERVICE) * 100)
+			count = 1
+			for cat in self._category_order:
+				if cat in self._dictchannels and self._is_live(cat) and self._is_enabled(cat):
+					f.write(MARKER.format(get_category_title(cat, self._category_options)))
+					count = self._write_channels(f, self._dictchannels[cat], count)
+		return cat_filename
 
 	def _remove_old_bouquets(self):
 		"""Remove the bouquets of earlier updates that no longer exist"""
@@ -817,56 +665,6 @@ class Provider:
 		for fname in os.listdir(ENIGMAPATH):
 			if is_provider_bouquet(fname, name, names) and fname not in self._bouquet_files:
 				os.remove(os.path.join(ENIGMAPATH, fname))
-
-	def _create_all_channels_bouquet(self):
-		"""Create the Enigma2 all channels bouquet
-		"""
-		self._update_status('----Creating all channels bouquet----')
-		print('\n{}'.format(Status.message))
-
-		bouquet_indexes = []
-		provider_filename = self._get_safe_provider_filename()
-		bouquet_name = '{} All Channels'.format(provider_filename)
-		cat_filename = get_safe_filename(bouquet_name)
-
-		# create file
-		bouquet_filepath = os.path.join(ENIGMAPATH, 'userbouquet.suls_iptv_{}_{}.tv'
-										.format(provider_filename, cat_filename))
-		if DEBUG:
-			print("Creating: {}".format(bouquet_filepath))
-
-		with self._open_bouquet(bouquet_filepath) as f:
-			f.write('#NAME {} - {}\n'.format(self.config.name, bouquet_name))
-
-			# write place holder channels (for channel numbering)
-			for i in range(100):
-				f.write('{}\n'.format(PLACEHOLDER_SERVICE))
-			channel_num = 1
-
-			for cat in self._category_order:
-				cat_enabled = False
-				if self._category_options[cat].get('type', 'live') == 'live':
-					cat_enabled = self._category_options.get(cat, {}).get('enabled', True)
-
-				if cat in self._dictchannels and cat_enabled:
-					cat_title = get_category_title(cat, self._category_options)
-					# Insert group description placeholder in bouquet
-					f.write("#SERVICE 1:64:0:0:0:0:0:0:0:0:\n")
-					f.write("#DESCRIPTION {}\n".format(cat_title))
-					for x in self._dictchannels[cat]:
-						if x.get('enabled') or x['stream-name'].startswith('placeholder_'):
-							self._save_bouquet_entry(f, x)
-						channel_num += 1
-
-					while (channel_num % 100) != 0:
-						f.write('{}\n'.format(PLACEHOLDER_SERVICE))
-						channel_num += 1
-
-		# Add to bouquet index list
-		bouquet_indexes.append(self._get_bouquet_index_name(cat_filename, provider_filename))
-		self._update_status('all channels bouquet created ...')
-		print(Status.message)
-		return bouquet_indexes
 
 	def _get_epg_feeds(self):
 		"""Addresses of the EPG: the setting, else the ones of the playlist"""
@@ -877,8 +675,6 @@ class Provider:
 		account = self._get_xtream_account()
 		if account:
 			return ['{}/xmltv.php?username={}&password={}'.format(account['server'], quote_plus(account['username']), quote_plus(account['password']))]
-		if self.config.epg_url is None:  # command line without epg url
-			return ["http://www.vuplus-community.net/rytec/rytecxmltv-UK.gz"]
 		return []
 
 	def _create_epgimport_source(self, feeds, group=None):
@@ -900,7 +696,7 @@ class Provider:
 			return
 
 		offset = ' offset="{:+03d}00"'.format(self.config.epg_offset) if self.config.epg_offset else ''
-		with open(source_filename, "w+", encoding='utf-8') as f:
+		with open(source_filename, 'w', encoding='utf-8') as f:
 			f.write('<sources>\n')
 			f.write('{}<sourcecat sourcecatname="IPTV Bouquet Maker - E2m3u2bouquet">\n'.format(indent))
 			for num, urls in enumerate(feeds, 1):
@@ -925,9 +721,6 @@ class Provider:
 		digest = hashlib.md5(key.encode('utf-8')).hexdigest()
 		return ':'.join('{:X}'.format(int(digest[i:i + 4], 16) or 1) for i in (0, 4, 8))
 
-	def _has_m3u_file(self):
-		return self._m3u_file is not None
-
 	def _extract_user_details_from_url(self):
 		"""Extract username & password from m3u_url """
 		if self.config.m3u_url:
@@ -941,98 +734,55 @@ class Provider:
 
 	def _update_status(self, message):
 		Status.message = '{}: {}'.format(self.config.name, message)
+		print('[e2m3u2b] {}'.format(Status.message), file=log)
 
-	def _process_provider_update(self):
-		"""Download provider update file from url"""
-		updated = False
+	def _add_warning(self, message):
+		"""Add a message that is shown at the end of the update"""
+		message = '{}: {}'.format(self.config.name, message)
+		print('[e2m3u2b] {}'.format(message), file=log)
+		Status.warnings.append(message)
 
-		path = tempfile.gettempdir()
-		filename = os.path.join(path, 'provider-{}-update.txt'.format(self.config.name))
-		self._update_status('----Downloading providers update file----')
-		print('\n{}'.format(Status.message))
-		print('provider update url = ', self.config.provider_update_url)
+	def _download(self, url, **options):
+		"""Return a small text file, empty if this is not possible"""
 		try:
-			r = requests.get(self.config.provider_update_url, headers=myheaders, allow_redirects=True, verify=False, timeout=DOWNLOAD_TIMEOUT)  # verify=False means user created ssl certificates will be accepted
-			if r.status_code == 200:
-				with open(filename, 'wb') as f:
-					f.write(r.content)
-		except Exception as e:
-			print('[e2m3u2b] process_provider_update error. Type:', type(e).__name__)
-			print('[e2m3u2b] process_provider_update error')
-
-		if os.path.isfile(filename):
-			try:
-				with open(filename, 'r', encoding='utf-8') as f:
-					line = f.readline().strip()
-				if line:
-					provider_tmp = {
-						'name': line.split(',')[0],
-						'm3u': line.split(',')[1],
-						'epg': line.split(',')[2],
-					}
-					# check we have name and m3u values
-					if provider_tmp.get('name') and provider_tmp.get('m3u'):
-						old_name = self._get_safe_provider_filename()
-						self.config.name = provider_tmp['name']
-						rename_provider_files(old_name, self._get_safe_provider_filename())
-						self.config.m3u_url = provider_tmp['m3u']
-						self.config.epg_url = provider_tmp.get('epg', self.config.epg_url)
-						self.config.last_provider_update = int(time.time())
-						updated = True
-			except IndexError:
-				print('[e2m3u2b] _process_provider_update error unable to read providers update file')
-
-			if not DEBUG:
-				os.remove(filename)
-		return updated
+			r = requests.get(url, headers=myheaders, timeout=DOWNLOAD_TIMEOUT, **options)
+			r.raise_for_status()
+			return r.content.decode('utf-8', 'ignore')
+		except requests.RequestException as e:  # the message of the exception contains the login
+			print('[e2m3u2b] download error: ', type(e).__name__, file=log)
+			return ''
 
 	def _get_safe_provider_filename(self):
-		return get_safe_filename(self.config.name, 'provider{}'.format(self.config.num))
+		return self.config.get_file_name()
 
 	def prepare_config(self):
 		"""Fill in the defaults and the username and password of the urls"""
-		# Set picon path
-		if self.config.icon_path is None or TESTRUN == 1:
-			self.config.icon_path = PICONSPATH
-		if self.config.name is None:
-			self.config.name = "E2m3u2Bouquet"
-
-		# If no username or password supplied extract them from m3u_url
-		if (self.config.username is None) or (self.config.password is None):
+		self.config = config = copy(self.config)  # the login must not get into the urls of the config file
+		if config.icon_path is None:
+			config.icon_path = PICONSPATH
+		if config.name is None:
+			config.name = 'E2m3u2Bouquet'
+		if config.username is None or config.password is None:
 			self._extract_user_details_from_url()
+		config.username = config.username or ''
+		config.password = config.password or ''
 
-		self.config.username = self.config.username or ''
-		self.config.password = self.config.password or ''
-
-		# Replace USERNAME & PASSWORD placeholders in urls
-		self.config.m3u_url = self.config.m3u_url.replace('USERNAME', quote_plus(self.config.username)).replace('PASSWORD', quote_plus(self.config.password))
-		if self.config.epg_url:
-			self.config.epg_url = self.config.epg_url.replace('USERNAME', quote_plus(self.config.username)).replace('PASSWORD', quote_plus(self.config.password))
-		if self.config.bouquet_download and self.config.bouquet_url:
-			self.config.bouquet_url = self.config.bouquet_url.replace('USERNAME', quote_plus(self.config.username)).replace('PASSWORD', quote_plus(self.config.password))
-
-		# get default provider bouquet download url if bouquet download set and no bouquet url given
-		if self.config.bouquet_download and not self.config.bouquet_url:
-			# set bouquet_url to default url
-			pos = self.config.m3u_url.find('get.php')
-			if pos != -1:
-				self.config.bouquet_url = self.config.m3u_url[0:pos + 7] + '?username={}&password={}&type=dreambox&output=ts'.format(
-					quote_plus(self.config.username), quote_plus(self.config.password))
+		username, password = quote_plus(config.username), quote_plus(config.password)
+		for name in ('m3u_url', 'epg_url', 'bouquet_url'):
+			setattr(config, name, (getattr(config, name) or '').replace('USERNAME', username).replace('PASSWORD', password))
+		if config.bouquet_download and not config.bouquet_url:
+			address, found, _rest = config.m3u_url.partition('get.php')
+			if found:
+				config.bouquet_url = '{}{}?username={}&password={}&type=dreambox&output=ts'.format(address, found, username, password)
 
 	def load_channels(self):
 		"""Read the channels from the Xtream API or the m3u file"""
 		if self.config.xtream_api and self.load_xtream_channels():
 			return
-
-		# Download panel bouquet
 		if self.config.bouquet_url:
 			self.download_panel_bouquet()
-
-		# Download m3u
 		self.download_m3u()
-
-		if self._has_m3u_file():
-			# parse m3u file
+		if self._m3u_file:
 			self.parse_m3u()
 
 	def _get_state_file(self):
@@ -1053,9 +803,7 @@ class Provider:
 				and count < last * SHORT_PLAYLIST_RATIO and (not short_since or now - short_since < SHORT_PLAYLIST_DAYS * 86400)):
 			state['short_since'] = short_since or now
 			plausible = False
-			message = '{}: only {} instead of {} channels, the bouquets are not changed'.format(self.config.name, count, last)
-			print('[e2m3u2b] {}'.format(message))
-			Status.warnings.append(message)
+			self._add_warning(_('only {} instead of {} channels, the bouquets are not changed').format(count, last))
 		else:
 			state.update(source=source, channels=count, short_since=0)
 			plausible = True
@@ -1066,37 +814,41 @@ class Provider:
 		self.prepare_config()
 		self.load_channels()
 		if not self._dictchannels:
-			Status.warnings.append('{}: no channels, the bouquets are not changed'.format(self.config.name))
+			self._add_warning(_('no channels, the bouquets are not changed'))
 			return
 		if not self._is_playlist_plausible():
 			return
 		self.filter_channels()
 
 		if self._dictchannels:
+			os.makedirs(CFGPATH, exist_ok=True)
 			self.parse_data()
-
 			self.parse_map_xmltvsources_xml()
-			# save xml mapping - should be after m3u parsing
+			# with the names and ids of the playlist, before they are changed below
 			self.save_map_xml()
 			self.clean_channel_names()
 			self.match_epg()
-
-			# Download picons
 			if self.config.picons:
 				self.download_picons()
-			# Create bouquet files
 			self.create_bouquets()
-			# Now create custom channels for each bouquet
-			self._update_status('----Creating EPG-Importer config ----')
-			print('\n{}'.format(Status.message))
 			self.create_epgimporter_config()
-			self._update_status('EPG-Importer config created...')
-			print(Status.message)
 
 	def provider_update(self):
-		if self.config.provider_update_url and self.config.username and self.config.password:
-			return self._process_provider_update()
-		return False
+		"""Some providers have a file with their current name and addresses, return True if it was read"""
+		if not (self.config.provider_update_url and self.config.username and self.config.password):
+			return False
+		if time.time() - to_int(self.config.last_provider_update) < PROVIDER_UPDATE_HOURS * 3600:
+			return False
+		self._update_status(_('Reading the new data of the provider...'))
+		# providers may use their own certificates
+		fields = [x.strip() for x in self._download(self.config.provider_update_url, verify=False).partition('\n')[0].split(',')]
+		if len(fields) < 3 or not fields[0] or not fields[1]:
+			return False
+		old_name = self._get_safe_provider_filename()
+		self.config.name, self.config.m3u_url, self.config.epg_url = fields[:3]
+		rename_provider_files(old_name, self._get_safe_provider_filename())
+		self.config.last_provider_update = int(time.time())
+		return True
 
 	def _get_xtream_account(self):
 		"""Server and login if the address of the playlist is one of an Xtream Codes server"""
@@ -1134,7 +886,7 @@ class Provider:
 				if isinstance(info, dict) and isinstance(info.get('user_info'), dict):
 					return info['user_info']
 			except Exception as e:  # the message of the exception contains the login
-				print('[e2m3u2b] Xtream API error: ', type(e).__name__)
+				print('[e2m3u2b] Xtream API error: ', type(e).__name__, file=log)
 		return None
 
 	def get_expiry_warning(self, days):
@@ -1157,8 +909,7 @@ class Provider:
 		account = self._get_xtream_account()
 		if not account:
 			return False
-		self._update_status('----Reading channels from the Xtream API----')
-		print('\n{}'.format(Status.message))
+		self._update_status(_('Reading the channels from the Xtream API...'))
 		login = '{}/{}'.format(quote(account['username'], safe=''), quote(account['password'], safe=''))
 		channels = OrderedDict()
 		panel_bouquet = {}
@@ -1188,18 +939,18 @@ class Provider:
 						if len(custom_sid) == 9 and any(x.strip('0') for x in custom_sid[2:]):
 							panel_bouquet[stream_file] = ':'.join(custom_sid)
 		except Exception as e:  # the message of the exception contains the login
-			print('[e2m3u2b] Xtream API error, the m3u file is used: ', type(e).__name__)
+			print('[e2m3u2b] Xtream API error, the m3u file is used: ', type(e).__name__, file=log)
 			return False
 		channels = OrderedDict((title, streams) for title, streams in channels.items() if streams)
 		if not channels:
-			print('[e2m3u2b] no channels from the Xtream API, the m3u file is used')
+			print('[e2m3u2b] no channels from the Xtream API, the m3u file is used', file=log)
 			return False
 		self._dictchannels = channels
 		self._panel_bouquet = panel_bouquet
 		return True
 
 	def download_m3u(self):
-		"""Download m3u file from url"""
+		"""Download the playlist or use the one on the receiver"""
 		self._m3u_file = None
 		self._m3u_is_temp = False
 		local_path = get_local_path(self.config.m3u_url)
@@ -1207,37 +958,32 @@ class Provider:
 			if os.path.isfile(local_path):
 				self._m3u_file = local_path
 			else:
-				self._update_status('m3u file not found: {}'.format(local_path))
-				print(Status.message)
+				self._update_status(_('The file {} does not exist').format(local_path))
 			return
 
-		self._update_status('----Downloading m3u file----')
-
-		print("\n{}".format(Status.message))
-		if DEBUG:
-			print("m3uurl = {}".format(self.config.m3u_url))
+		self._update_status(_('Downloading the playlist...'))
 		handle, filename = tempfile.mkstemp(prefix='e2m3u2bouquet', suffix='.m3u')
 		downloaded = False
 		with os.fdopen(handle, 'wb') as f:
 			try:
-				with requests.get(self.config.m3u_url, headers=myheaders, allow_redirects=True, timeout=DOWNLOAD_TIMEOUT, stream=True) as r:
-					print("[e2m3u2Bouquet] status code=%s" % r.status_code)
+				with requests.get(self.config.m3u_url, headers=myheaders, timeout=DOWNLOAD_TIMEOUT, stream=True) as r:
 					if r.status_code == 200:
 						for chunk in r.iter_content(65536):
 							f.write(chunk)
 						length = to_int(r.headers.get('Content-Length'))
 						downloaded = r.raw.tell() >= length
 						if not downloaded:
-							print('[e2m3u2b] m3u download incomplete: {} of {} bytes'.format(r.raw.tell(), length))
-			except Exception as e:
-				print('[e2m3u2b] m3u download error: ', type(e).__name__)
+							print('[e2m3u2b] m3u download incomplete: {} of {} bytes'.format(r.raw.tell(), length), file=log)
+					else:
+						print('[e2m3u2b] m3u download, status code: ', r.status_code, file=log)
+			except Exception as e:  # the message of the exception contains the login
+				print('[e2m3u2b] m3u download error: ', type(e).__name__, file=log)
 		if downloaded:
 			self._m3u_file = filename
 			self._m3u_is_temp = True
 		else:
 			os.remove(filename)
-			self._update_status('Unable to download m3u file from url')
-			print(Status.message)
+			self._update_status(_('Unable to download the playlist'))
 
 	def _parse_m3u_header(self, line):
 		"""Addresses of the EPG in the first line of the playlist"""
@@ -1257,107 +1003,62 @@ class Provider:
 		return '&'.join(headers)
 
 	def parse_m3u(self):
-		"""core parsing routine"""
-		# Extract and generate the following items from the m3u
-		# tvg-id
-		# tvg-name
-		# tvg-logo
-		# group-title
-		# stream-name
-		# stream-url
-
-		self._update_status('----Parsing m3u file----')
-		print('\n{}'.format(Status.message))
-		try:
-			if not os.path.getsize(self._m3u_file):
-				msg = 'M3U file is empty. Check username & password'
-				print(msg)
-				if DEBUG:
-					raise Exception(msg)
-		except Exception as e:
-			print(e)
-			if DEBUG:
-				raise
-
-		service_dict = {}
-		valid_services_found = False
-		service_valid = False
-		service_pending = False  # between the #EXTINF line and the url
+		"""Read the channels of the playlist"""
+		self._update_status(_('Reading the playlist...'))
+		service = {}
+		attributes = {}
+		has_info = False  # a group or other attributes, lines without them are not used
+		in_service = False  # between the #EXTINF line and the url
 		vlc_options = {}
-
-		with open_playlist(self._m3u_file) as f:
-			for line in f:
-				if line.startswith('#EXTGRP:'):  # group of the current service, group-title has priority
-					group = xml_unescape(line[8:].strip())
-					if service_pending and group and service_dict['group-title'] in ('', 'None'):
-						service_dict['group-title'] = group
-						service_valid = True
-						valid_services_found = True
-					continue
-				elif line.startswith('#EXTVLCOPT:'):
-					name, _sep, value = line[11:].partition('=')
-					vlc_options[name.strip().lower()] = value.strip()
-					continue
-				elif 'EXTM3U' in line:
-					self._parse_m3u_header(line)
-					continue
-				elif (line.startswith('#') and not line.startswith('#EXTINF')):  # comments we are not interested
-					continue
-				elif 'EXTINF:' in line:  # Info line - work out group and output the line
-					service_valid = False
-					service_pending = True
-					service_dict = self._new_service()
-					if line.find('tvg-') == -1 and line.find('group-') == -1:
-						# only used if an #EXTGRP line follows
-						name = line.rpartition('",')[2] if '",' in line else line.partition(',')[2]
-						service_dict['stream-name'] = xml_unescape(name.strip())
-						if DEBUG:
-							msg = "No extended playlist info found for this service'"
-							print(msg)
-						continue
-					elif not valid_services_found:
-						valid_services_found = True
-
-					channel = line.split('"')
-					# strip unwanted info at start of line
-					pos = channel[0].find(' ')
-					channel[0] = channel[0][pos:]
-
-					# loop through params and build dict
-					for i in range(0, len(channel) - 2, 2):
-						service_dict[channel[i].lower().strip(' =')] = xml_unescape(channel[i + 1])
-
-					# Get the stream name from end of line (after comma)
-					stream_name_pos = line.rfind('",')
-					if stream_name_pos != -1:
-						service_dict['stream-name'] = xml_unescape(line[stream_name_pos + 2:].strip())
-
-					# Set default name for any blank groups
-					if service_dict['group-title'] == '':
-						service_dict['group-title'] = 'None'
-					service_valid = True
-				elif ('http:' in line or 'https:' in line or 'rtmp:' in line or 'rtsp:' in line) and service_valid is True:
-					service_pending = False
-					service_dict['stream-url'] = line.strip()
-					service_dict['http-headers'] = self._get_http_headers(service_dict, vlc_options)
-					vlc_options = {}
-					self._set_streamtypes_vodcats(service_dict)
-
-					if service_dict['group-title'] not in self._dictchannels:
-						self._dictchannels[service_dict['group-title']] = [service_dict]
-					else:
-						self._dictchannels[service_dict['group-title']].append(service_dict)
-
-			if not valid_services_found:
-				msg = "No extended playlist info found. Check m3u url should be 'type=m3u_plus'"
-				print(msg)
-				if DEBUG:
-					raise Exception(msg)
-
-		if not DEBUG:
-			# remove m3u file
-			if self._m3u_is_temp and os.path.isfile(self._m3u_file):
+		try:
+			with open_playlist(self._m3u_file) as f:
+				for line in f:
+					line = line.strip()
+					if line.startswith('#EXTINF:'):
+						in_service = True
+						service = self._new_service()
+						has_info = 'tvg-' in line or 'group-' in line
+						attributes = self._parse_extinf(line, service, has_info)
+					elif line.startswith('#EXTGRP:'):  # group of the current service, group-title has priority
+						group = xml_unescape(line[8:].strip())
+						if in_service and group and service['group-title'] in ('', 'None'):
+							service['group-title'] = group
+							has_info = True
+					elif line.startswith('#EXTVLCOPT:'):
+						name, _sep, value = line[11:].partition('=')
+						vlc_options[name.strip().lower()] = value.strip()
+					elif line.startswith('#'):
+						if line.startswith('#EXTM3U'):
+							self._parse_m3u_header(line)
+					elif in_service and has_info and STREAM_URL.search(line):
+						in_service = False
+						service['stream-url'] = line
+						headers = self._get_http_headers(attributes, vlc_options)
+						if headers:
+							service['http-headers'] = headers
+						vlc_options = {}
+						self._set_streamtypes_vodcats(service)
+						service['group-title'] = sys.intern(service['group-title'])  # one text for all channels of a group
+						self._dictchannels.setdefault(service['group-title'], []).append(service)
+			if not self._dictchannels:
+				print('[e2m3u2b] no channels with a group or tvg attributes, the address of the playlist needs type=m3u_plus', file=log)
+		finally:
+			if self._m3u_is_temp:
 				os.remove(self._m3u_file)
+
+	@staticmethod
+	def _parse_extinf(line, service, has_info):
+		"""Fill in name, id, logo and group of the channel, return all attributes"""
+		name = line.rpartition('",')[2] if '",' in line else line.rpartition('"')[2].partition(',')[2]
+		service['stream-name'] = xml_unescape(name.strip())
+		if not has_info:
+			return {}
+		parts = line.partition(' ')[2].split('"')
+		attributes = dict((parts[i].lower().strip(' ='), xml_unescape(parts[i + 1])) for i in range(0, len(parts) - 2, 2))
+		service['tvg-id'] = attributes.get('tvg-id', '')
+		service['tvg-logo'] = attributes.get('tvg-logo', '')
+		service['group-title'] = attributes.get('group-title') or 'None'
+		return attributes
 
 	@staticmethod
 	def _get_quality(name):
@@ -1366,8 +1067,8 @@ class Provider:
 
 	def _get_live_channels(self):
 		"""Return the channels of all live bouquets as lists"""
-		return [[x for x in self._dictchannels[cat] if not x['stream-name'].startswith('placeholder_')]
-				for cat in self._category_order if cat in self._dictchannels and self._category_options[cat].get('type', 'live') == 'live']
+		return [[x for x in self._dictchannels[cat] if not is_placeholder(x)]
+				for cat in self._category_order if cat in self._dictchannels and self._is_live(cat)]
 
 	def clean_channel_names(self):
 		"""Shorten the names that are displayed. Everything else, e.g. the override file, uses the names of the playlist"""
@@ -1378,7 +1079,7 @@ class Provider:
 				try:
 					rules.append((re.compile(pattern.strip(), re.IGNORECASE), replacement.strip()))
 				except re.error as e:
-					print('[e2m3u2b] invalid rule for the names: ', e)
+					print('[e2m3u2b] invalid rule for the names: ', e, file=log)
 		if not rules and not self.config.clean_names:
 			return
 		for channels in self._get_live_channels():
@@ -1415,10 +1116,9 @@ class Provider:
 
 	def _get_epg_channels(self):
 		"""Return the ids and names of the channels of all EPG sources"""
-		self._update_status('----Reading the channels of the EPG----')
-		print('\n{}'.format(Status.message))
+		self._update_status(_('Reading the channels of the EPG...'))
 		cache_file = os.path.join(CFGPATH, self._get_safe_provider_filename() + '-epg-channels.json')
-		feeds = [[url] for url in self._get_epg_feeds()] + list((self._xmltv_sources_list or {}).values())
+		feeds = [[url] for url in self._get_epg_feeds()] + list(self._xmltv_sources_list.values())
 		# the addresses contain the login
 		source = hashlib.sha256(repr(feeds).encode('utf-8')).hexdigest()
 		cache = read_json(cache_file, {})
@@ -1431,7 +1131,7 @@ class Provider:
 				try:
 					found = self._read_epg_channels(url)
 				except Exception as e:  # the message of the exception contains the login
-					print('[e2m3u2b] unable to read the channels of the EPG: ', type(e).__name__)
+					print('[e2m3u2b] unable to read the channels of the EPG: ', type(e).__name__, file=log)
 					continue
 				if found:
 					for channel_id, names in found.items():
@@ -1474,7 +1174,7 @@ class Provider:
 				if epg_id:
 					x['tvg-id'] = epg_id
 					count['epg'] += 1
-		print('[e2m3u2b] EPG of satellite channels: {dvb}, EPG found by name: {epg}'.format(**count))
+		print('[e2m3u2b] EPG of satellite channels: {dvb}, EPG found by name: {epg}'.format(**count), file=log)
 
 	def load_groups(self):
 		"""Return the bouquets of the playlist in the order of the override file"""
@@ -1488,11 +1188,11 @@ class Provider:
 						title = 'VOD - {}'.format(title) if is_vod else title
 						self._dictchannels[title] = [{'category_type': 'vod' if is_vod else 'live'}]
 			except Exception as e:  # the message of the exception contains the login
-				print('[e2m3u2b] Xtream API error, the m3u file is used: ', type(e).__name__)
+				print('[e2m3u2b] Xtream API error, the m3u file is used: ', type(e).__name__, file=log)
 				self._dictchannels.clear()
 		if not self._dictchannels:
 			self.download_m3u()
-			if self._has_m3u_file():
+			if self._m3u_file:
 				self.parse_m3u()
 		if not self._dictchannels:
 			return []
@@ -1515,7 +1215,7 @@ class Provider:
 		if mapping_file:
 			root = ET.parse(mapping_file, ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))).getroot()
 		else:
-			make_config_folder()
+			os.makedirs(CFGPATH, exist_ok=True)
 			mapping_file = os.path.join(CFGPATH, self._get_safe_provider_filename() + '-sort-override.xml')
 			root = ET.Element('mapping')
 		categories = root.find('categories')
@@ -1555,7 +1255,7 @@ class Provider:
 			try:
 				exclude = re.compile(self.config.exclude_regex, re.IGNORECASE)
 			except re.error as e:
-				print('[e2m3u2b] invalid channel filter: ', e)
+				print('[e2m3u2b] invalid channel filter: ', e, file=log)
 		if not (exclude or self.config.quality_filter or self.config.remove_duplicates):
 			return
 
@@ -1583,135 +1283,66 @@ class Provider:
 				self._dictchannels[cat] = kept
 			else:
 				del self._dictchannels[cat]
-		print('[e2m3u2b] channels removed by the filters: ', removed)
+		print('[e2m3u2b] channels removed by the filters: ', removed, file=log)
 
 	def _sort_categories(self):
-		"""Sort categories by custom order (if exists)"""
-		sorted_categories = self._parse_map_bouquet_xml()
-		self._category_order = list(self._dictchannels.keys())
-		sorted_categories.extend(self._category_order)
-		# remove duplicates, keep order
-		self._category_order = list(OrderedDict((x, True) for x in sorted_categories).keys())
+		"""Sort the bouquets as in the override file, new ones are at the end"""
+		self._category_order = list(OrderedDict.fromkeys(self._parse_map_bouquet_xml() + list(self._dictchannels)))
 		self._set_category_type()
 
 	def _move_vod_categories(self):
-		"""Move all VOD categories to the position of the VOD placeholder or to the end"""
-		vod_index = None
-		if "VOD" in self._category_order:
-			# if we have the vod category placeholder from the override use it otherwise
-			# place at end
-			vod_index = self._category_order.index("VOD")
-		else:
-			vod_index = len(self._category_order)
-
-		if vod_index is not None:
-			# move all VOD categories to VOD placeholder position or place at end
-			vod_categories = list((cat for cat in self._category_order if self._category_options[cat].get('type', 'live') == 'vod'))
-			if len(vod_categories):
-				# remove the vod category(s) from current position
-				self._category_order = [x for x in self._category_order if x not in vod_categories]
-				# insert the vod category(s) at the placeholder / first pos
-				self._category_order[vod_index:vod_index] = vod_categories
-				try:
-					self._category_order.remove("VOD")
-				except ValueError:
-					pass  # ignore exception
+		"""Move all bouquets with movies to the position of the entry VOD of the override file or to the end"""
+		vod_categories = [cat for cat in self._category_order if not self._is_live(cat)]
+		if vod_categories:
+			index = self._category_order.index('VOD') if 'VOD' in self._category_order else len(self._category_order)
+			before, after = ([x for x in part if self._is_live(x) and (x != 'VOD' or x in self._dictchannels)] for part in (self._category_order[:index], self._category_order[index:]))
+			self._category_order = before + vod_categories + after
 
 	def parse_data(self):
+		"""Apply the override file and set the service references"""
 		self._sort_categories()
-
-		# Check for and parse override map
 		self._parse_map_channels_xml()
-
-		# Add Service references
-
 		used_keys = {}
 		for cat in self._category_order:
-			if cat in self._dictchannels:
-				for x in self._dictchannels[cat]:
-					if not x['stream-name'].startswith('placeholder_'):
-						service_ids = self._get_service_ids(x, used_keys)
-						if self._panel_bouquet and not x.get('serviceRefOverride'):
-							# check if we have the panels custom service ref
-							pos = x['stream-url'].rfind('/')
-							if pos != -1 and (pos + 1 != len(x['stream-url'])):
-								m3u_stream_file = x['stream-url'][pos + 1:]
-								if m3u_stream_file in self._panel_bouquet:
-									# have a match use the panels custom service ref
-									x['serviceRef'] = "{}:{}".format(x['stream-type'],
-																	self._panel_bouquet[m3u_stream_file])
-									x['panel-ref'] = True
-									continue
-						if not x.get('serviceRefOverride'):
-							# if service ref is not overridden in xml update
-							x['serviceRef'] = "{}:0:1:{}:0:0:0:0".format(x['stream-type'], service_ids)
-					else:
-						x['serviceRef'] = PLACEHOLDER_SERVICE
-
+			for x in self._dictchannels.get(cat, []):
+				if is_placeholder(x):
+					continue
+				service_ids = self._get_service_ids(x, used_keys)
+				if x.get('serviceRefOverride'):
+					continue
+				panel_ref = self._panel_bouquet.get(x['stream-url'].rpartition('/')[2])
+				if panel_ref:
+					x['serviceRef'] = '{}:{}'.format(x['stream-type'], panel_ref)
+					x['panel-ref'] = True
+				else:
+					x['serviceRef'] = '{}:0:1:{}:0:0:0:0'.format(x['stream-type'], service_ids)
 		self._move_vod_categories()
 
-		# Have a look at what we have
-		if DEBUG and TESTRUN:
-			datafile = open(os.path.join(CFGPATH, 'channels.debug'), "w+", encoding='utf-8')
-			for cat in self._category_order:
-				if cat in self._dictchannels:
-					for line in self._dictchannels[cat]:
-						linevals = ""
-						for key, value in line.items():
-							if isinstance(value, bool):
-								linevals += str(value) + ":"
-							else:
-								linevals += value + ":"
-						datafile.write("{}\n".format(linevals))
-			datafile.close()
-
-		self._update_status('Completed parsing data...')
-		print(Status.message)
-
 	def download_panel_bouquet(self):
-		"""Download panel bouquet file from url
-		"""
-		path = tempfile.gettempdir()
-		filename = os.path.join(path, 'userbouquet.panel.tv')
-		self._update_status('---Downloading providers bouquet file----')
-		print('\n{}'.format(Status.message))
-		if DEBUG:
-			print("bouqueturl = {}".format(self.config.bouquet_url))
-		try:
-			r = requests.get(self.config.bouquet_url, headers=myheaders, allow_redirects=True, timeout=DOWNLOAD_TIMEOUT)
-			if r.status_code == 200:
-				with open(filename, 'wb') as f:
-					f.write(r.content)
-		except Exception as e:
-			print('[e2m3u2b] download providers panel bouquet file error. Type:', type(e).__name__)
-			print('[e2m3u2b] download providers panel bouquet file error')
-			if DEBUG:
-				raise e
-		self._panel_bouquet_file = filename
-		self._parse_panel_bouquet()
+		"""Read the service references of the bouquet of the provider, the key is the file name of the stream"""
+		self._update_status(_('Downloading the bouquet of the provider...'))
+		for line in self._download(self.config.bouquet_url).splitlines():
+			fields = line.strip().split(':')
+			if line.startswith('#SERVICE') and len(fields) == 11:
+				key = fields[10].rpartition('/')[2]
+				value = ':'.join(fields[1:10])
+				if '/' in fields[10] and key and value != '0:1:0:0:0:0:0:0:0':
+					self._panel_bouquet[key] = value
 
 	def download_picons(self):
-		self._update_status('----Downloading Picon files, please be patient----')
-		print('\n{}'.format(Status.message))
-		print('If no Picons exist this will take a few minutes')
-		try:
-			os.makedirs(self.config.icon_path)
-		except OSError as e:  # race condition guard
-			if e.errno != errno.EEXIST:
-				raise
-
+		os.makedirs(self.config.icon_path, exist_ok=True)
 		jobs = queue.Queue()
 		names = set()
 		for cat, channels in self._dictchannels.items():
-			options = self._category_options[cat]
 			# no Picons for VOD and disabled bouquets
-			if options.get('type', 'live') == 'live' and options.get('enabled', True):
+			if self._is_live(cat) and self._is_enabled(cat):
 				for x in channels:
-					if not x['stream-name'].startswith('placeholder_') and x['enabled'] and x['tvg-logo']:
+					if not is_placeholder(x) and x['enabled'] and x['tvg-logo']:
 						name = self._get_picon_name(x)
 						if name not in names:  # two threads must not write the same file
 							names.add(name)
 							jobs.put(x)
+		self._update_status(_('Downloading the picons...'))
 
 		def worker():
 			while True:
@@ -1722,223 +1353,103 @@ class Provider:
 				try:
 					self._download_picon_file(channel)
 				except Exception as e:
-					print('[e2m3u2b] picon error: ', type(e).__name__)
-				self._update_status('----Downloading Picon files (%d/%d), please be patient----' % (len(names) - jobs.qsize(), len(names)))
+					print('[e2m3u2b] picon error: ', type(e).__name__, file=log)
+				Status.message = '{}: {} {}/{}'.format(self.config.name, _('Downloading the picons...'), len(names) - jobs.qsize(), len(names))
 
 		threads = [threading.Thread(target=worker) for _i in range(min(PICON_THREADS, len(names)))]
 		for thread in threads:
 			thread.start()
 		for thread in threads:
 			thread.join()
-		self._update_status('Picons download completed...')
-		print('\n{}'.format(Status.message))
-		print('Box will need restarted for Picons to show...')
 
 	def parse_map_xmltvsources_xml(self):
-		"""Check for a mapping override file and parses it if found
-		"""
+		"""Read the additional EPG sources of the override file"""
 		self._xmltv_sources_list = {}
-		mapping_file = self._get_mapping_file()
-		if mapping_file:
-			try:
-				tree = ET.ElementTree(file=mapping_file)
-				for group in tree.findall('.//xmltvextrasources/group'):
-					group_name = group.attrib.get('id')
-					urllist = []
-					for url in group:
-						urllist.append(url.text)
-					self._xmltv_sources_list[group_name] = urllist
-			except Exception:
-				msg = 'Corrupt override.xml file'
-				print(msg)
-				if DEBUG:
-					raise
+		for group in self._get_mapping().findall('.//xmltvextrasources/group'):
+			if group.get('id'):
+				self._xmltv_sources_list[group.get('id')] = [url.text.strip() for url in group if url.text and url.text.strip()]
 
 	def save_map_xml(self):
-		"""Create mapping file"""
-		mappingfile = os.path.join(CFGPATH, self._get_safe_provider_filename() + '-sort-current.xml')
-		indent = "  "
-		vod_category_output = False
+		"""Write the file that can be used as override file"""
+		def write(level, tag, end='>', **attributes):
+			f.write('{}<{}{}{}\r\n'.format('  ' * level, tag, ''.join(' {}="{}"'.format(key, xml_escape(value)) for key, value in attributes.items()), end))
 
-		if self._dictchannels:
-			with open(mappingfile, "w", encoding='utf-8') as f:
-				f.write('<!--\r\n')
-				f.write('{} E2m3u2bouquet Custom mapping file\r\n'.format(indent))
-				f.write('{} Rearrange bouquets or channels in the order you wish\r\n'.format(indent))
-				f.write('{} Disable bouquets or channels by setting enabled to "false"\r\n'.format(indent))
-				f.write('{} Map DVB EPG to IPTV by changing channel serviceRef attribute to match DVB service reference\r\n'.format(indent))
-				f.write('{} Map XML EPG to different feed by changing channel tvg-id attribute\r\n'.format(indent))
-				f.write('{} Rename this file as {}-sort-override.xml for changes to apply\r\n'.format(indent, self._get_safe_provider_filename()))
-				f.write('-->\r\n')
+		def write_category(name, title, enabled, **options):
+			write(2, 'category', ' />', name=name, nameOverride=title, enabled=str(enabled).lower(), **options)
 
-				f.write('<mapping>\r\n')
+		provider_filename = self._get_safe_provider_filename()
+		with open(os.path.join(CFGPATH, provider_filename + '-sort-current.xml'), 'w', encoding='utf-8', newline='') as f:
+			f.write(MAPPING_HELP.format(provider_filename).replace('\n', '\r\n'))
+			f.write('<mapping>\r\n')
 
-				f.write('{}<xmltvextrasources>\r\n'.format(indent))
-				if not self._xmltv_sources_list:
-					# output example config
-					f.write('{}<!-- Example Config\r\n'.format((2 * indent)))
-					# UK - Freeview (xz)
-					f.write('{}<group id="{}">\r\n'.format(2 * indent, 'UK - Freeview (xz)'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://www.xmltvepg.nl/rytecUK_Basic.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://rytecepg.ipservers.eu/epg_data/rytecUK_Basic.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://rytecepg.wanwizard.eu/rytecUK_Basic.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://91.121.106.172/~rytecepg/epg_data/rytecUK_Basic.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://www.vuplus-community.net/rytec/rytecUK_Basic.xz'))
-					f.write('{}</group>\r\n'.format(2 * indent))
-					# UK - FTA (xz)
-					f.write('{}<group id="{}">\r\n'.format(2 * indent, 'UK - FTA (xz)'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://www.xmltvepg.nl/rytecUK_FTA.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://rytecepg.ipservers.eu/epg_data/rytecUK_FTA.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://rytecepg.wanwizard.eu/rytecUK_FTA.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://91.121.106.172/~rytecepg/epg_data/rytecUK_FTA.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://www.vuplus-community.net/rytec/rytecUK_FTA.xz'))
-					f.write('{}</group>\r\n'.format(2 * indent))
-					# UK - International (xz)
-					f.write('{}<group id="{}">\r\n'.format(2 * indent, 'UK - International (xz)'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://www.xmltvepg.nl/rytecUK_int.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														'http://rytecepg.ipservers.eu/epg_data/rytecUK_int.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://rytecepg.wanwizard.eu/rytecUK_int.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														'http://91.121.106.172/~rytecepg/epg_data/rytecUK_int.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														'http://www.vuplus-community.net/rytec/rytecUK_int.xz'))
-					f.write('{}</group>\r\n'.format(2 * indent))
-					# UK - Sky Live (xz)
-					f.write('{}<group id="{}">\r\n'.format(2 * indent, 'UK - Sky Live (xz)'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://www.xmltvepg.nl/rytecUK_SkyLive.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														'http://rytecepg.ipservers.eu/epg_data/rytecUK_SkyLive.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://rytecepg.wanwizard.eu/rytecUK_SkyLive.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														'http://91.121.106.172/~rytecepg/epg_data/rytecUK_SkyLive.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														'http://www.vuplus-community.net/rytec/rytecUK_SkyLive.xz'))
-					f.write('{}</group>\r\n'.format(2 * indent))
-					# UK - Sky Dead (xz)
-					f.write('{}<group id="{}">\r\n'.format(2 * indent, 'UK - Sky Dead (xz)'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://www.xmltvepg.nl/rytecUK_SkyDead.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														'http://rytecepg.ipservers.eu/epg_data/rytecUK_SkyDead.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://rytecepg.wanwizard.eu/rytecUK_SkyDead.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														'http://91.121.106.172/~rytecepg/epg_data/rytecUK_SkyDead.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														'http://www.vuplus-community.net/rytec/rytecUK_SkyDead.xz'))
-					f.write('{}</group>\r\n'.format(2 * indent))
-					# UK - Sports/Movies (xz)
-					f.write('{}<group id="{}">\r\n'.format(2 * indent, 'UK - Sports/Movies (xz)'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://www.xmltvepg.nl/rytecUK_SportMovies.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														'http://rytecepg.ipservers.eu/epg_data/rytecUK_SportMovies.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent, 'http://rytecepg.wanwizard.eu/rytecUK_SportMovies.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														'http://91.121.106.172/~rytecepg/epg_data/rytecUK_SportMovies.xz'))
-					f.write('{}<url>{}</url>\r\n'.format(3 * indent,
-														'http://www.vuplus-community.net/rytec/rytecUK_SportMovies.xz'))
-					f.write('{}</group>\r\n'.format(2 * indent))
-					f.write('{}-->\r\n'.format(2 * indent))
+			write(1, 'xmltvextrasources')
+			if not self._xmltv_sources_list:
+				f.write(MAPPING_SOURCES_EXAMPLE.replace('\n', '\r\n'))
+			for group, urls in self._xmltv_sources_list.items():
+				write(2, 'group', id=group)
+				for url in urls:
+					f.write('      <url>{}</url>\r\n'.format(xml_escape(url)))
+				write(2, '/group')
+			write(1, '/xmltvextrasources')
 
-				else:
-					for group in self._xmltv_sources_list:
-						f.write('{}<group id="{}">\r\n'.format(2 * indent, xml_escape(group)))
-						for source in self._xmltv_sources_list[group]:
-							f.write('{}<url>{}</url>\r\n'.format(3 * indent, xml_escape(source)))
-						f.write('{}</group>\r\n'.format(2 * indent))
-				f.write('{}</xmltvextrasources>\r\n'.format(indent))
+			write(1, 'categories')
+			vod_written = False
+			for cat in self._category_order:
+				if cat not in self._dictchannels:
+					continue
+				options = self._category_options.get(cat, {})
+				if self._is_live(cat):
+					write_category(cat, options.get('nameOverride', ''), options.get('enabled', True), customCategory=str(options.get('customCategory', False)).lower())
+					continue
+				if not vod_written:
+					# the position of all VOD bouquets
+					vod_options = self._category_options.get('VOD', {})
+					write_category('VOD', vod_options.get('nameOverride', ''), vod_options.get('enabled', True))
+					vod_written = True
+				if options.get('override'):
+					# only the VOD categories of the override file, there can be hundreds
+					write_category(cat, '', options.get('enabled', True))
+			write(1, '/categories')
 
-				f.write('{}<categories>\r\n'.format(indent))
-				for cat in self._category_order:
-					if cat in self._dictchannels:
-						if self._category_options[cat].get('type', 'live') == 'live':
-							cat_title_override = self._category_options[cat].get('nameOverride', '')
-							f.write('{}<category name="{}" nameOverride="{}" enabled="{}" customCategory="{}"/>\r\n'
-									.format(2 * indent,
-											xml_escape(cat),
-											xml_escape(cat_title_override),
-											str(self._category_options[cat].get('enabled', True)).lower(),
-											str(self._category_options[cat].get('customCategory', False)).lower()
-											))
-						elif not vod_category_output:
-							# Replace multivod categories with single VOD placeholder
-							cat_title_override = ''
-							cat_enabled = True
-							if 'VOD' in self._category_options:
-								cat_title_override = self._category_options['VOD'].get('nameOverride', '')
-								cat_enabled = self._category_options['VOD'].get('enabled', True)
-							f.write('{}<category name="{}" nameOverride="{}" enabled="{}" />\r\n'
-									.format(2 * indent,
-											'VOD',
-											xml_escape(cat_title_override),
-											str(cat_enabled).lower()
-											))
-							vod_category_output = True
-						if self._category_options[cat].get('type', 'live') == 'vod' and self._category_options[cat].get('override'):
-							# only the VOD categories of the override file, there can be hundreds
-							f.write('{}<category name="{}" nameOverride="" enabled="{}" />\r\n'
-									.format(2 * indent, xml_escape(cat), str(self._category_options[cat].get('enabled', True)).lower()))
-
-				f.write('{}</categories>\r\n'.format(indent))
-
-				f.write('{}<channels>\r\n'.format(indent))
-				for cat in self._category_order:
-					if cat in self._dictchannels:
-						# Don't output any of the VOD channels
-						if self._category_options[cat].get('type', 'live') == 'live':
-							f.write('{}<!-- {} -->\r\n'.format(2 * indent, xml_safe_comment(xml_escape(cat))))
-							for x in self._dictchannels[cat]:
-								if not x['stream-name'].startswith('placeholder_'):
-									f.write('{}<channel name="{}" nameOverride="{}" tvg-id="{}" enabled="{}" category="{}" categoryOverride="{}" serviceRef="{}" clearStreamUrl="{}" />\r\n'
-											.format(2 * indent,
-													xml_escape(x['stream-name']),
-													xml_escape(x.get('nameOverride', '')),
-													xml_escape(x['tvg-id']),
-													str(x['enabled']).lower(),
-													xml_escape(x['group-title']),
-													xml_escape(x.get('categoryOverride', '')),
-													xml_escape(x['serviceRef']),
-													'false' if x['stream-url'] else 'true'
-													))
-								else:
-									f.write(
-										'{}<channel name="{}" category="{}" />\r\n'
-										.format(2 * indent,
-												'placeholder',
-												xml_escape(cat),
-												))
-
-				f.write('{}</channels>\r\n'.format(indent))
-				f.write('</mapping>')
+			write(1, 'channels')
+			for cat in self._category_order:
+				if cat not in self._dictchannels or not self._is_live(cat):
+					continue
+				f.write('    {}\r\n'.format(xml_comment(cat)))
+				for x in self._dictchannels[cat]:
+					if is_placeholder(x):
+						write(2, 'channel', ' />', name='placeholder', category=cat)
+					else:
+						write(2, 'channel', ' />', **{'name': x['stream-name'], 'nameOverride': x['nameOverride'], 'tvg-id': x['tvg-id'], 'enabled': str(x['enabled']).lower(),
+							'category': x['group-title'], 'categoryOverride': x['categoryOverride'], 'serviceRef': x['serviceRef'], 'clearStreamUrl': 'false' if x['stream-url'] else 'true'})
+			write(1, '/channels')
+			f.write('</mapping>')
 
 	def _create_folder_bouquet(self, iptv_bouquets):
 		"""Create a bouquet that contains the other bouquets of the provider"""
-		provider_filename = self._get_safe_provider_filename()
-		with self._open_bouquet(os.path.join(ENIGMAPATH, 'userbouquet.suls_iptv_{}_.tv'.format(provider_filename))) as f:
-			f.write('#NAME {}\n'.format(self.config.name))
+		with self._open_bouquet('', self.config.name) as f:
 			f.writelines(iptv_bouquets)
-		return [self._get_bouquet_index_name('', provider_filename)]
+		return [self._get_bouquet_index_name('')]
 
 	def _create_new_channels_bouquet(self):
 		"""Create a bouquet with the live channels the provider has added in the last days"""
-		provider_filename = self._get_safe_provider_filename()
-		known_file = os.path.join(CFGPATH, '{}-known-channels.json'.format(provider_filename))
+		known_file = os.path.join(CFGPATH, '{}-known-channels.json'.format(self._get_safe_provider_filename()))
 		known = read_json(known_file)
 
 		now = int(time.time())
 		channels = {}  # name: first and last time the channel was in the playlist
 		new = []
 		for cat in self._category_order:
-			options = self._category_options[cat]
-			if options.get('type', 'live') != 'live':
+			if not self._is_live(cat):
 				continue
 			for x in self._dictchannels.get(cat, []):
-				if x['stream-name'].startswith('placeholder_'):
+				if is_placeholder(x):
 					continue
 				key = '{}\n{}'.format(x['group-title'], x['stream-name'])
 				# nothing is new if the bouquet is created for the first time
 				first = known.get(key, [now])[0] if known is not None else 0
 				channels[key] = [first, now]
-				if first > now - NEW_CHANNEL_DAYS * 86400 and x['enabled'] and options.get('enabled', True):
+				if first > now - NEW_CHANNEL_DAYS * 86400 and x['enabled'] and self._is_enabled(cat):
 					new.append(x)
 		for key, times in (known or {}).items():
 			if key not in channels and times[1] > now - KNOWN_CHANNEL_DAYS * 86400:
@@ -1947,173 +1458,87 @@ class Provider:
 
 		if not new:
 			return []
-		with self._open_bouquet(os.path.join(ENIGMAPATH, 'userbouquet.suls_iptv_{}_-new-.tv'.format(provider_filename))) as f:
-			f.write('#NAME {} - New channels\n'.format(self.config.name))
+		with self._open_bouquet('-new-', '{} - {}'.format(self.config.name, _('New channels'))) as f:
 			for x in new:
 				self._save_bouquet_entry(f, x)
-		return [self._get_bouquet_index_name('-new-', provider_filename)]
+		return [self._get_bouquet_index_name('-new-')]
 
 	def create_bouquets(self):
-		"""Create the Enigma2 bouquets
-		"""
-		self._update_status('----Creating bouquets----')
-		print('\n{}'.format(Status.message))
+		"""Create the Enigma2 bouquets"""
+		self._update_status(_('Creating the bouquets...'))
 		self._bouquet_files = set()
-		iptv_bouquet_list = []
-
+		index = []
 		if self.config.all_bouquet:
-			iptv_bouquet_list = self._create_all_channels_bouquet()
+			index.append(self._get_bouquet_index_name(self._create_all_bouquet()))
 
-		vod_categories = list(cat for cat in self._category_order if self._category_options[cat].get('type', 'live') == 'vod')
-		vod_category_output = False
-		vod_bouquet_entry_output = False
-		channel_number_start_offset_output = False
-
-		cat_num = 0
+		vod_title = self._category_options.get('VOD', {}).get('nameOverride')
+		needs_offset = not self.config.all_bouquet  # 100 empty entries at the start of the first bouquet for the numbers
+		vod_written = False
 		cat_filenames = set()
-		for cat in self._category_order:
-			if self._category_options[cat].get('type', 'live') == 'live':
-				cat_enabled = self._category_options.get(cat, {}).get('enabled', True)
-			else:
-				cat_enabled = self._category_options.get('VOD', {}).get('enabled', True) and self._category_options[cat].get('enabled', True)
+		for cat_num, cat in enumerate(self._category_order):
+			if cat not in self._dictchannels or not self._is_enabled(cat):
+				continue
+			cat_title = get_category_title(cat, self._category_options)
+			# keep "Sport" and "Sport+" apart, provider names stay as they are (override file names depend on them)
+			cat_filename = get_safe_filename(cat_title.replace('&', 'and').replace('+', '_plus'), 'cat{}'.format(cat_num))
+			if cat_filename in cat_filenames:  # names that only differ in letters a file name can't have
+				cat_filename = '{}_{}'.format(cat_filename, cat_num)
+			cat_filenames.add(cat_filename)
 
-			if cat in self._dictchannels and cat_enabled:
-				cat_title = get_category_title(cat, self._category_options)
-				# create file
-				# keep "Sport" and "Sport+" apart, provider names stay as they are (override file names depend on them)
-				cat_filename = get_safe_filename(cat_title.replace('&', 'and').replace('+', '_plus'), 'cat{}'.format(cat_num))
-				if cat_filename in cat_filenames:  # names that only differ in letters a file name can't have
-					cat_filename = '{}_{}'.format(cat_filename, cat_num)
-				cat_filenames.add(cat_filename)
-				provider_filename = self._get_safe_provider_filename()
+			categories = None
+			if self._is_live(cat):
+				bouquet_title = self._category_options[cat].get('nameOverride') or '{} - {}'.format(self.config.name, cat_title)
+			elif self.config.multi_vod:
+				bouquet_title = '{} - {}'.format(vod_title, cat_title.replace('VOD - ', '')) if vod_title else '{} - {}'.format(self.config.name, cat_title)
+			elif vod_written:
+				continue
+			else:  # all movies in one bouquet
+				vod_written = True
+				cat_filename = 'VOD'
+				bouquet_title = vod_title or '{} - VOD'.format(self.config.name)
+				categories = [x for x in self._category_order if x in self._dictchannels and not self._is_live(x) and self._is_enabled(x)]
 
-				if cat in vod_categories and not self.config.multi_vod:
-					cat_filename = "VOD"
-
-				bouquet_filepath = os.path.join(ENIGMAPATH, 'userbouquet.suls_iptv_{}_{}.tv'
-												.format(provider_filename, cat_filename))
-				if DEBUG:
-					print("Creating: {}".format(bouquet_filepath))
-
-				if cat not in vod_categories or self.config.multi_vod:
-					with self._open_bouquet(bouquet_filepath) as f:
-						bouquet_name = '{} - {}'.format(self.config.name, cat_title)
-						if self._category_options[cat].get('type', 'live') == 'live':
-							if cat in self._category_options and self._category_options[cat].get('nameOverride', False):
-								bouquet_name = self._category_options[cat]['nameOverride']
-						else:
-							if 'VOD' in self._category_options and self._category_options['VOD'].get('nameOverride', False):
-								bouquet_name = '{} - {}'\
-									.format(self._category_options['VOD']['nameOverride'],
-											cat_title.replace('VOD - ', ''))
-						channel_num = 0
-						f.write("#NAME {}\n".format(bouquet_name))
-						if not channel_number_start_offset_output and not self.config.all_bouquet:
-							# write place holder services (for channel numbering)
-							for i in range(100):
-								f.write('{}\n'.format(PLACEHOLDER_SERVICE))
-							channel_number_start_offset_output = True
-							channel_num += 1
-
-						for x in self._dictchannels[cat]:
-							if x.get('enabled') or x['stream-name'].startswith('placeholder_'):
-								self._save_bouquet_entry(f, x)
-							channel_num += 1
-
-						while (channel_num % 100) != 0:
-							f.write('{}\n'.format(PLACEHOLDER_SERVICE))
-							channel_num += 1
-				elif not vod_category_output and not self.config.multi_vod:
-					# not multivod - output all the vod services in one file
-					with self._open_bouquet(bouquet_filepath) as f:
-						bouquet_name = '{} - VOD'.format(self.config.name)
-						if 'VOD' in self._category_options and self._category_options['VOD'].get('nameOverride', False):
-							bouquet_name = self._category_options['VOD']['nameOverride']
-
-						channel_num = 0
-						f.write("#NAME {}\n".format(bouquet_name))
-						if not channel_number_start_offset_output and not self.config.all_bouquet:
-							# write place holder services (for channel numbering)
-							for i in range(100):
-								f.write('{}\n'.format(PLACEHOLDER_SERVICE))
-							channel_number_start_offset_output = True
-							channel_num += 1
-
-						for vodcat in vod_categories:
-							if vodcat in self._dictchannels and self._category_options[vodcat].get('enabled', True):
-								# Insert group description placeholder in bouquet
-								f.write("#SERVICE 1:64:0:0:0:0:0:0:0:0:\n")
-								f.write("#DESCRIPTION {}\n". format(vodcat))
-								for x in self._dictchannels[vodcat]:
-									self._save_bouquet_entry(f, x)
-									channel_num += 1
-
-								while (channel_num % 100) != 0:
-									f.write('{}\n'.format(PLACEHOLDER_SERVICE))
-									channel_num += 1
-						vod_category_output = True
-
-				# Add to bouquet index list
-				if cat not in vod_categories or (cat in vod_categories and not vod_bouquet_entry_output):
-					iptv_bouquet_list.append(self._get_bouquet_index_name(cat_filename, provider_filename))
-					if cat in vod_categories and not self.config.multi_vod:
-						vod_bouquet_entry_output = True
-			cat_num += 1
+			with self._open_bouquet(cat_filename, bouquet_title) as f:
+				count = 0
+				if needs_offset:
+					f.write('{}\n'.format(PLACEHOLDER_SERVICE) * 100)
+					count = 1
+					needs_offset = False
+				for x in categories or [cat]:
+					if categories:
+						f.write(MARKER.format(x))
+					count = self._write_channels(f, self._dictchannels[x], count)
+			index.append(self._get_bouquet_index_name(cat_filename))
 
 		if self.config.new_bouquet:
-			iptv_bouquet_list.extend(self._create_new_channels_bouquet())
-		if self.config.bouquet_folder and iptv_bouquet_list:
-			iptv_bouquet_list = self._create_folder_bouquet(iptv_bouquet_list)
-
-		# write the bouquets.tv indexes
-		self._save_bouquet_index_entries(iptv_bouquet_list)
-		if iptv_bouquet_list:
+			index.extend(self._create_new_channels_bouquet())
+		if self.config.bouquet_folder and index:
+			index = self._create_folder_bouquet(index)
+		self._save_bouquet_index_entries(index)
+		if index:
 			self._remove_old_bouquets()
 
-		self._update_status('bouquets created ...')
-		print(Status.message)
-
 	def create_epgimporter_config(self):
-		indent = "  "
-		if DEBUG:
-			print('creating EPGImporter config')
-		# create channels file
-		try:
-			os.makedirs(EPGIMPORTPATH)
-		except OSError as e:  # race condition guard
-			if e.errno != errno.EEXIST:
-				raise
-		channels_filename = os.path.join(EPGIMPORTPATH, 'suls_iptv_{}_channels.xml'.format(self._get_safe_provider_filename()))
+		"""Create the files for the EPG-Importer"""
+		self._update_status(_('Creating the EPG sources...'))
+		os.makedirs(EPGIMPORTPATH, exist_ok=True)
+		with open(os.path.join(EPGIMPORTPATH, 'suls_iptv_{}_channels.xml'.format(self._get_safe_provider_filename())), 'w', encoding='utf-8') as f:
+			f.write('<channels>\n')
+			for cat in self._category_order:
+				if cat not in self._dictchannels or not self._is_live(cat) or not self._is_enabled(cat):
+					continue
+				f.write('  {}\n'.format(xml_comment(get_category_title(cat, self._category_options))))
+				for x in self._dictchannels[cat]:
+					# satellite channels have their own EPG
+					if not is_placeholder(x) and x['enabled'] and not x.get('dvb-epg'):
+						# the EPG always belongs to stream type 1
+						f.write('  <channel id="{}">1:{}:http%3a//example.m3u8</channel> {}\n'.format(
+							xml_escape(x['tvg-id'] or x['nameOverride'] or x['stream-name']), x['serviceRef'].partition(':')[2], xml_comment(get_service_title(x))))
+			f.write('</channels>\n')
 
-		if self._dictchannels:
-			with open(channels_filename, "w+", encoding='utf-8') as f:
-				f.write('<channels>\n')
-				for cat in self._category_order:
-					if cat in self._dictchannels and self._category_options.get(cat, {}).get('enabled', True):
-						if self._category_options[cat].get('type', 'live') == 'live':
-							cat_title = get_category_title(cat, self._category_options)
-
-							f.write('{}<!-- {} -->\n'.format(indent, xml_safe_comment(xml_escape(cat_title))))
-							for x in self._dictchannels[cat]:
-								if not x['stream-name'].startswith('placeholder_'):
-									tvg_id = x['tvg-id'] or x.get('nameOverride') or x['stream-name']
-									if x['enabled'] and not x.get('dvb-epg'):  # satellite channels have their own EPG
-										# force the epg channels to stream type '1'
-										epg_service_ref = x['serviceRef']
-										pos = epg_service_ref.find(':')
-										if pos != -1:
-											epg_service_ref = '1{}'.format(epg_service_ref[pos:])
-										f.write('{}<channel id="{}">{}:http%3a//example.m3u8</channel> <!-- {} -->\n'
-												.format(indent, xml_escape(tvg_id), epg_service_ref,
-														xml_safe_comment(xml_escape(get_service_title(x)))))
-				f.write('</channels>\n')
-
-			# create epg-importer sources file for providers feed
-			self._create_epgimport_source([[url] for url in self._get_epg_feeds()])
-
-			# create epg-importer sources file for additional feeds
-			for group in self._xmltv_sources_list:
-				self._create_epgimport_source([self._xmltv_sources_list[group]], group)
+		self._create_epgimport_source([[url] for url in self._get_epg_feeds()])
+		for group, urls in self._xmltv_sources_list.items():
+			self._create_epgimport_source([urls], group)
 
 
 def _get_keyword_pattern(keyword):
@@ -2166,11 +1591,11 @@ def create_favourites_bouquet(keywords, name):
 					used.add(service)
 					entries.append('{}:{}\n#DESCRIPTION {}\n'.format(service, title, title))
 	if entries:
-		write_file(path, '#NAME {}\n{}'.format(name or 'IPTV favourites', ''.join(entries)))
+		write_file(path, '#NAME {}\n{}'.format(name or _('IPTV favourites'), ''.join(entries)))
 		if not any(FAVOURITES_BOUQUET in line for line in index):
 			if index and not index[-1].endswith('\n'):
 				index[-1] += '\n'
-			write_bouquet_index(index + ['#SERVICE 1:7:1:0:0:0:0:0:0:0:FROM BOUQUET "{}" ORDER BY bouquet\n'.format(FAVOURITES_BOUQUET)])
+			write_bouquet_index(index + [BOUQUET_LINE.format(FAVOURITES_BOUQUET)])
 	else:
 		write_bouquet_index([line for line in index if FAVOURITES_BOUQUET not in line])
 		if os.path.isfile(path):
@@ -2179,393 +1604,193 @@ def create_favourites_bouquet(keywords, name):
 
 
 class Config:
+	"""The file with the settings of the providers"""
+
+	# tag, attribute, kind of the value, comment
+	FIELDS = (
+		('name', 'name', 'text', 'Supplier Name'),
+		('enabled', 'enabled', 'bool', 'Enable or disable the supplier (0 or 1)'),
+		('settingslevel', 'settings_level', 'text', 'Setup mode of the plugin (simple or expert)'),
+		('m3uurl', 'm3u_url', 'cdata', 'Extended M3U url'),
+		('epgurl', 'epg_url', 'cdata', 'XMLTV EPG url'),
+		('username', 'username', 'cdata', '(Optional) will replace USERNAME placeholder in urls'),
+		('password', 'password', 'cdata', '(Optional) will replace PASSWORD placeholder in urls'),
+		('providerupdate', 'provider_update_url', 'cdata', '(Optional) Provider update url'),
+		('providerhideurls', 'provider_hide_urls', 'bool', '(Optional) Hide Provider urls in plugin'),
+		('iptvtypes', 'iptv_types', 'bool', 'Change all TV streams to IPTV type (0 or 1)'),
+		('streamtypetv', 'streamtype_tv', 'text', '(Optional) Custom TV stream type (e.g. 1, 4097, 5001 or 5002)'),
+		('streamtypevod', 'streamtype_vod', 'text', '(Optional) Custom VOD stream type (e.g. 4097, 5001 or 5002)'),
+		('multivod', 'multi_vod', 'bool', 'Split VOD into separate categories (0 or 1)'),
+		('allbouquet', 'all_bouquet', 'bool', 'Create all channels bouquet (0 or 1)'),
+		('picons', 'picons', 'bool', 'Automatically download Picons (0 or 1)'),
+		('iconpath', 'icon_path', 'text', 'Location to store picons'),
+		('xcludesref', 'sref_override', 'inverted', 'Disable service ref overriding from override.xml file (0 or 1)'),
+		('bouqueturl', 'bouquet_url', 'cdata', '(Optional) url to download providers bouquet - to map custom service references'),
+		('bouquetdownload', 'bouquet_download', 'bool', 'Download providers bouquet (uses default url) must have username and password set above - to map custom service references'),
+		('bouquettop', 'bouquet_top', 'bool', 'Place IPTV bouquets at top (0 or 1)'),
+		('epgoffset', 'epg_offset', 'number', 'Hours to add to the times of the EPG (e.g. -1 or 2)'),
+		('xtreamapi', 'xtream_api', 'bool', 'Read the channels from the Xtream API instead of the m3u file (0 or 1)'),
+		('bouquetfolder', 'bouquet_folder', 'bool', 'Put all bouquets of the supplier into one bouquet (0 or 1)'),
+		('newbouquet', 'new_bouquet', 'bool', 'Create a bouquet with the new channels (0 or 1)'),
+		('removeduplicates', 'remove_duplicates', 'bool', 'Remove channels with the same name in a bouquet (0 or 1)'),
+		('qualityfilter', 'quality_filter', 'cdata', 'no_sd = no SD channel if the bouquet has it in HD, no_uhd = no UHD channels'),
+		('excluderegex', 'exclude_regex', 'cdata', '(Optional) Remove live channels whose name matches this regular expression'),
+		('dvbepg', 'dvb_epg', 'bool', 'Use the EPG and picon of the satellite channel with the same name (0 or 1)'),
+		('epgmatch', 'epg_match', 'bool', 'Find the EPG of channels without a valid tvg-id by name (0 or 1)'),
+		('epgcountries', 'epg_countries', 'cdata', '(Optional) Countries of the own satellite channels and the EPG, e.g. DE, AT'),
+		('cleannames', 'clean_names', 'text', 'Remove from the names of the channels: country, quality or all'),
+		('namerules', 'name_rules', 'cdata', '(Optional) Replace text in the names: regular expression=>new text;;regular expression=>new text'),
+		('lastproviderupdate', 'last_provider_update', 'number', 'Internal use'),
+	)
+
 	def __init__(self):
 		self.providers = OrderedDict()
 
-	def make_default_config(self, configfile):
-		print('Default configuration file created in {}\n'.format(os.path.join(CFGPATH, 'config.xml')))
+	@staticmethod
+	def get_path():
+		return os.path.join(CFGPATH, 'config.xml')
 
-		f = open(configfile, 'w', encoding='utf-8')
-		f.write("""<!--\r
-	E2m3u2bouquet supplier config file\r
-	Add as many suppliers as required and run the script with no parameters\r
-	this config file will be used and the relevant bouquets set up for all suppliers entered\r
-	0 = No/false\r
-	1 = Yes/true\r
-	For elements with <![CDATA[]] enter value between brackets e.g. <![CDATA[mypassword]]>\r
--->\r
-<config>\r
-	<supplier>\r
-		<name>Supplier Name 1</name><!-- Supplier Name -->\r
-		<enabled>1</enabled><!-- Enable or disable the supplier (0 or 1) -->\r
-		<m3uurl><![CDATA[http://address.yourprovider.com:80/get.php?username=USERNAME&password=PASSWORD&type=m3u_plus&output=ts]]></m3uurl><!-- Extended M3U url -->\r
-		<epgurl><![CDATA[http://address.yourprovider.com:80/xmltv.php?username=USERNAME&password=PASSWORD]]></epgurl><!-- XMLTV EPG url -->\r
-		<username><![CDATA[]]></username><!-- (Optional) will replace USERNAME placeholder in urls -->\r
-		<password><![CDATA[]]></password><!-- (Optional) will replace PASSWORD placeholder in urls -->\r
-		<iptvtypes>0</iptvtypes><!-- Change all streams to IPTV type (0 or 1) -->\r
-		<streamtypetv></streamtypetv><!-- (Optional) Custom TV stream type (e.g. 1, 4097, 5001 or 5002) -->\r
-		<streamtypevod></streamtypevod><!-- (Optional) Custom VOD stream type (e.g. 4097, 5001 or 5002) -->\r
-		<multivod>0</multivod><!-- Split VOD into seperate categories (0 or 1) -->\r
-		<allbouquet>1</allbouquet><!-- Create all channels bouquet -->\r
-		<picons>0</picons><!-- Automatically download Picons (0 or 1) -->\r
-		<iconpath>/usr/share/enigma2/picon/</iconpath><!-- Location to store picons -->\r
-		<xcludesref>1</xcludesref><!-- Disable service ref overriding from override.xml file (0 or 1) -->\r
-		<bouqueturl><![CDATA[]]></bouqueturl><!-- (Optional) url to download providers bouquet - to map custom service references -->\r
-		<bouquetdownload>0</bouquetdownload><!-- Download providers bouquet (use default url) must have username and password set above - to map custom service references -->\r
-		<bouquettop>0</bouquettop><!-- Place IPTV bouquets at top (0 or 1)-->\r
-	</supplier>\r
-	<supplier>\r
-		<name>Supplier Name</name><!-- Supplier Name -->\r
-		<enabled>0</enabled><!-- Enable or disable the supplier (0 or 1) -->\r
-		<m3uurl><![CDATA[http://address.yourprovider.com:80/get.php?username=USERNAME&password=PASSWORD&type=m3u_plus&output=ts]]></m3uurl><!-- Extended M3U url -->\r
-		<epgurl><![CDATA[http://address.yourprovider.com:80/xmltv.php?username=USERNAME&password=PASSWORD]]></epgurl><!-- XMLTV EPG url -->\r
-		<username><![CDATA[]]></username><!-- (Optional) will replace USERNAME placeholder in urls -->\r
-		<password><![CDATA[]]></password><!-- (Optional) will replace PASSWORD placeholder in urls -->\r
-		<iptvtypes>0</iptvtypes><!-- Change all streams to IPTV type (0 or 1) -->\r
-		<streamtypetv></streamtypetv><!-- (Optional) Custom TV service type (e.g. 1, 4097, 5001 or 5002) -->\r
-		<streamtypevod></streamtypevod><!-- (Optional) Custom VOD service type (e.g. 4097, 5001 or 5002) -->\r
-		<multivod>0</multivod><!-- Split VOD into seperate categories (0 or 1) -->\r
-		<allbouquet>1</allbouquet><!-- Create all channels bouquet -->\r
-		<picons>0</picons><!-- Automatically download Picons (0 or 1) -->\r
-		<iconpath>/usr/share/enigma2/picon/</iconpath><!-- Location to store picons -->\r
-		<xcludesref>1</xcludesref><!-- Disable service ref overriding from override.xml file (0 or 1) -->\r
-		<bouqueturl><![CDATA[]]></bouqueturl><!-- (Optional) url to download providers bouquet - to map custom service references -->\r
-		<bouquetdownload>0</bouquetdownload><!-- Download providers bouquet (use default url) must have username and password set above - to map custom service references -->\r
-		<bouquettop>0</bouquettop><!-- Place IPTV bouquets at top (0 or 1)--> \r
-	</supplier>\r
-</config>""")
+	def is_name_used(self, name, provider=None):
+		"""Has another provider this name or one that gives the same file names?"""
+		file_name = get_safe_filename(name)
+		return any(x is not provider and (x.name == name or file_name and x.get_file_name() == file_name) for x in self.providers.values())
 
-	def read_config(self, configfile):
-		""" Read Config from file """
+	def save_provider(self, provider):
+		"""Add a provider or change its name, the order stays the same"""
+		providers = list(self.providers.values())
+		if not any(x is provider for x in providers):
+			providers.append(provider)
+		self.providers = OrderedDict((x.name, x) for x in providers)
+		self.write_config()
+
+	def make_default_config(self, configfile=None):
+		"""Write an example for the command line"""
+		for num, name in enumerate(('Supplier Name 1', 'Supplier Name')):
+			provider = ProviderConfig()
+			provider.name = name
+			provider.enabled = not num
+			provider.m3u_url = 'http://address.yourprovider.com:80/get.php?username=USERNAME&password=PASSWORD&type=m3u_plus&output=ts'
+			provider.epg_url = 'http://address.yourprovider.com:80/xmltv.php?username=USERNAME&password=PASSWORD'
+			provider.all_bouquet = True
+			provider.icon_path = PICONSPATH
+			self.providers[name] = provider
+		self.write_config(configfile)
+
+	def read_config(self, configfile=None):
+		"""Read the providers, there are none without a file"""
 		self.providers = OrderedDict()
-
+		configfile = configfile or self.get_path()
+		if not os.path.isfile(configfile):
+			return
 		try:
-			tree = ET.ElementTree(file=configfile)
-			provider_num = 0
-			for node in tree.findall('.//supplier'):
-				provider = ProviderConfig()
+			root = ET.parse(configfile).getroot()
+		except (OSError, ET.ParseError) as e:
+			print('[e2m3u2b] config.xml is damaged: ', e, file=log)
+			# it would be replaced as soon as a provider is added
+			if not os.path.isfile(configfile + '.damaged'):
+				shutil.copyfile(configfile, configfile + '.damaged')
+			return
+		for node in root.iter('supplier'):
+			provider = ProviderConfig()
+			for tag, attribute, kind, _comment in self.FIELDS:
+				child = node.find(tag)
+				if child is None:
+					continue
+				value = (child.text or '').strip()
+				if kind == 'bool':
+					value = value == '1'
+				elif kind == 'inverted':
+					value = value == '0'
+				elif kind == 'number':
+					value = to_int(value)
+				setattr(provider, attribute, value)
+			if provider.name:
+				provider.num = len(self.providers)
+				self.providers[provider.name] = provider
 
-				if node is not None:
-					for child in node:
-						if child.tag == 'name':
-							provider.name = '' if child.text is None else child.text.strip()
-						if child.tag == 'enabled':
-							provider.enabled = True if child.text == '1' else False
-						if child.tag == 'settingslevel':
-							provider.settings_level = '' if child.text is None else child.text.strip()
-						if child.tag == 'm3uurl':
-							provider.m3u_url = '' if child.text is None else child.text.strip()
-						if child.tag == 'epgurl':
-							provider.epg_url = '' if child.text is None else child.text.strip()
-						if child.tag == 'username':
-							provider.username = '' if child.text is None else child.text.strip()
-						if child.tag == 'password':
-							provider.password = '' if child.text is None else child.text.strip()
-						if child.tag == 'providerupdate':
-							provider.provider_update_url = '' if child.text is None else child.text.strip()
-						if child.tag == 'providerhideurls':
-							provider.provider_hide_urls = True if child.text == '1' else False
-						if child.tag == 'iptvtypes':
-							provider.iptv_types = True if child.text == '1' else False
-						if child.tag == 'streamtypetv':
-							provider.streamtype_tv = '' if child.text is None else child.text.strip()
-						if child.tag == 'streamtypevod':
-							provider.streamtype_vod = '' if child.text is None else child.text.strip()
-						if child.tag == 'multivod':
-							provider.multi_vod = True if child.text == '1' else False
-						if child.tag == 'allbouquet':
-							provider.all_bouquet = True if child.text == '1' else False
-						if child.tag == 'picons':
-							provider.picons = True if child.text == '1' else False
-						if child.tag == 'iconpath':
-							provider.icon_path = '' if child.text is None else child.text.strip()
-						if child.tag == 'xcludesref':
-							provider.sref_override = True if child.text == '0' else False
-						if child.tag == 'bouqueturl':
-							provider.bouquet_url = '' if child.text is None else child.text.strip()
-						if child.tag == 'bouquetdownload':
-							provider.bouquet_download = True if child.text == '1' else False
-						if child.tag == 'bouquettop':
-							provider.bouquet_top = True if child.text == '1' else False
-						if child.tag == 'epgoffset':
-							provider.epg_offset = to_int(child.text)
-						if child.tag == 'xtreamapi':
-							provider.xtream_api = child.text == '1'
-						if child.tag == 'bouquetfolder':
-							provider.bouquet_folder = child.text == '1'
-						if child.tag == 'newbouquet':
-							provider.new_bouquet = child.text == '1'
-						if child.tag == 'removeduplicates':
-							provider.remove_duplicates = child.text == '1'
-						if child.tag == 'qualityfilter':
-							provider.quality_filter = '' if child.text is None else child.text.strip()
-						if child.tag == 'excluderegex':
-							provider.exclude_regex = '' if child.text is None else child.text.strip()
-						if child.tag == 'dvbepg':
-							provider.dvb_epg = child.text == '1'
-						if child.tag == 'epgmatch':
-							provider.epg_match = child.text == '1'
-						if child.tag == 'epgcountries':
-							provider.epg_countries = '' if child.text is None else child.text.strip()
-						if child.tag == 'cleannames':
-							provider.clean_names = '' if child.text is None else child.text.strip()
-						if child.tag == 'namerules':
-							provider.name_rules = '' if child.text is None else child.text.strip()
-						if child.tag == 'lastproviderupdate':
-							provider.last_provider_update = 0 if child.text is None else child.text.strip()
-						provider.num = provider_num
-
-				if provider.name:
-					self.providers[provider.name] = provider
-					provider_num += 1
-		except Exception:
-			msg = 'Corrupt config.xml file'
-			print(msg)
-			if DEBUG:
-				raise Exception(msg)
-
-	def write_config(self):
-		"""Write providers to config file
-		Manually write instead of using ElementTree so that we can format the file for easy human editing
-		(inc. Windows line endings)
-		"""
-
-		config_file = os.path.join(os.path.join(CFGPATH, 'config.xml'))
-		indent = "  "
-
-		if self.providers:
-			with open(config_file + '.new', 'w', encoding='utf-8', newline='') as f:
-				f.write('<!--\r\n')
-				f.write('{}E2m3u2bouquet supplier config file\r\n'.format(indent))
-				f.write('{}Add as many suppliers as required\r\n'.format(indent))
-				f.write('{}this config file will be used and the relevant bouquets set up for all suppliers entered\r\n'.format(indent))
-				f.write('{}0 = No/False\r\n'.format(indent))
-				f.write('{}1 = Yes/True\r\n'.format(indent))
-				f.write('{}For elements with <![CDATA[]] enter value between empty brackets e.g. <![CDATA[mypassword]]>\r\n'.format(indent))
-				f.write('-->\r\n')
-				f.write('<config>\r\n')
-
-				for key, provider in self.providers.items():
-					f.write('{}<supplier>\r\n'.format(indent))
-					f.write('{}<name>{}</name><!-- Supplier Name -->\r\n'.format(2 * indent, xml_escape(provider.name)))
-					f.write('{}<enabled>{}</enabled><!-- Enable or disable the supplier (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.enabled else '0'))
-					f.write('{}<settingslevel>{}</settingslevel>\r\n'.format(2 * indent, provider.settings_level))
-					f.write('{}<m3uurl><![CDATA[{}]]></m3uurl><!-- Extended M3U url --> \r\n'.format(2 * indent, provider.m3u_url))
-					f.write('{}<epgurl><![CDATA[{}]]></epgurl><!-- XMLTV EPG url -->\r\n'.format(2 * indent, provider.epg_url))
-					f.write('{}<username><![CDATA[{}]]></username><!-- (Optional) will replace USERNAME placeholder in urls -->\r\n'.format(2 * indent, provider.username))
-					f.write('{}<password><![CDATA[{}]]></password><!-- (Optional) will replace PASSWORD placeholder in urls -->\r\n'.format(2 * indent, provider.password))
-					f.write('{}<providerupdate><![CDATA[{}]]></providerupdate><!-- (Optional) Provider update url -->\r\n'.format(2 * indent, provider.provider_update_url))
-					f.write('{}<providerhideurls>{}</providerhideurls><!-- (Optional) Hide Provider urls in plugin -->\r\n'.format(2 * indent, '1' if provider.provider_hide_urls else '0'))
-					f.write('{}<iptvtypes>{}</iptvtypes><!-- Change all TV streams to IPTV type (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.iptv_types else '0'))
-					f.write('{}<streamtypetv>{}</streamtypetv><!-- (Optional) Custom TV stream type (e.g. 1, 4097, 5001 or 5002 -->\r\n'.format(2 * indent, provider.streamtype_tv))
-					f.write('{}<streamtypevod>{}</streamtypevod><!-- (Optional) Custom VOD stream type (e.g. 4097, 5001 or 5002 -->\r\n'.format(2 * indent, provider.streamtype_vod))
-					f.write('{}<multivod>{}</multivod><!-- Split VOD into seperate categories (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.multi_vod else '0'))
-					f.write('{}<allbouquet>{}</allbouquet><!-- Create all channels bouquet (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.all_bouquet else '0'))
-					f.write('{}<picons>{}</picons><!-- Automatically download Picons (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.picons else '0'))
-					f.write('{}<iconpath>{}</iconpath><!-- Location to store picons) -->\r\n'.format(2 * indent, provider.icon_path if provider.icon_path else ''))
-					f.write('{}<xcludesref>{}</xcludesref><!-- Disable service ref overriding from override.xml file (0 or 1) -->\r\n'.format(2 * indent, '0' if provider.sref_override else '1'))
-					f.write('{}<bouqueturl><![CDATA[{}]]></bouqueturl><!-- (Optional) url to download providers bouquet - to map custom service references -->\r\n'.format(2 * indent, provider.bouquet_url))
-					f.write('{}<bouquetdownload>{}</bouquetdownload><!-- Download providers bouquet (uses default url) must have username and password set above - to map custom service references -->\r\n'.format(2 * indent, '1' if provider.bouquet_download else '0'))
-					f.write('{}<bouquettop>{}</bouquettop><!-- Place IPTV bouquets at top (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.bouquet_top else '0'))
-					f.write('{}<epgoffset>{}</epgoffset><!-- Hours to add to the times of the EPG (e.g. -1 or 2) -->\r\n'.format(2 * indent, provider.epg_offset))
-					f.write('{}<xtreamapi>{}</xtreamapi><!-- Read the channels from the Xtream API instead of the m3u file (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.xtream_api else '0'))
-					f.write('{}<bouquetfolder>{}</bouquetfolder><!-- Put all bouquets of the supplier into one bouquet (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.bouquet_folder else '0'))
-					f.write('{}<newbouquet>{}</newbouquet><!-- Create a bouquet with the new channels (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.new_bouquet else '0'))
-					f.write('{}<removeduplicates>{}</removeduplicates><!-- Remove channels with the same name in a bouquet (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.remove_duplicates else '0'))
-					f.write('{}<qualityfilter><![CDATA[{}]]></qualityfilter><!-- no_sd = no SD channel if the bouquet has it in HD, no_uhd = no UHD channels -->\r\n'.format(2 * indent, provider.quality_filter))
-					f.write('{}<excluderegex><![CDATA[{}]]></excluderegex><!-- (Optional) Remove live channels whose name matches this regular expression -->\r\n'.format(2 * indent, provider.exclude_regex))
-					f.write('{}<dvbepg>{}</dvbepg><!-- Use the EPG and picon of the satellite channel with the same name (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.dvb_epg else '0'))
-					f.write('{}<epgmatch>{}</epgmatch><!-- Find the EPG of channels without a valid tvg-id by name (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.epg_match else '0'))
-					f.write('{}<epgcountries><![CDATA[{}]]></epgcountries><!-- (Optional) Countries of the own satellite channels and the EPG, e.g. DE, AT -->\r\n'.format(2 * indent, provider.epg_countries))
-					f.write('{}<cleannames>{}</cleannames><!-- Remove from the names of the channels: country, quality or all -->\r\n'.format(2 * indent, provider.clean_names))
-					f.write('{}<namerules><![CDATA[{}]]></namerules><!-- (Optional) Replace text in the names: regular expression=>new text;;regular expression=>new text -->\r\n'.format(2 * indent, provider.name_rules))
-					f.write('{}<lastproviderupdate>{}</lastproviderupdate><!-- Internal use -->\r\n'.format(2 * indent, provider.last_provider_update))
-					f.write('{}</supplier>\r\n'.format(indent))
-				f.write('</config>\r\n')
-				f.flush()
-				os.fsync(f.fileno())
-			os.replace(config_file + '.new', config_file)
-		else:
-			# no providers delete config file
-			if os.path.isfile(os.path.join(CFGPATH, 'config.xml')):
-				print('no providers remove config')
-				os.remove(os.path.join(CFGPATH, 'config.xml'))
+	def write_config(self, configfile=None):
+		"""Write the providers in a form that is easy to edit, also with Windows"""
+		configfile = configfile or self.get_path()
+		if not self.providers:
+			if os.path.isfile(configfile):
+				os.remove(configfile)
+			return
+		lines = CONFIG_HELP.split('\n') + ['<config>']
+		for provider in self.providers.values():
+			lines.append('  <supplier>')
+			for tag, attribute, kind, comment in self.FIELDS:
+				value = getattr(provider, attribute)
+				if kind in ('bool', 'inverted'):
+					value = '1' if bool(value) == (kind == 'bool') else '0'
+				else:
+					value = '' if value is None else str(value)
+					value = cdata(value) if kind == 'cdata' else xml_escape(value)
+				lines.append('    <{0}>{1}</{0}><!-- {2} -->'.format(tag, value, comment))
+			lines.append('  </supplier>')
+		os.makedirs(os.path.dirname(configfile), exist_ok=True)
+		write_file(configfile, '\r\n'.join(lines + ['</config>', '']))
 
 
-def get_parser_args(program_license, program_version_message):
-	# this function is only used by main() when testing from the command line
-	parser = ArgumentParser(description=program_license, formatter_class=RawDescriptionHelpFormatter)
-	# URL Based Setup
-	urlgroup = parser.add_argument_group('URL Based Setup')
-	urlgroup.add_argument('-m', '--m3uurl', dest='m3uurl', action='store',
-						help='URL to download m3u data from (required)')
-	urlgroup.add_argument('-e', '--epgurl', dest='epgurl', action='store',
-						help='URL source for XML TV epg data sources')
-	# Provider based setup
-	providergroup = parser.add_argument_group('Provider Based Setup')
-	providergroup.add_argument('-n', '--providername', dest='providername', action='store',
-							help='Host IPTV provider name (e.g. FAB/EPIC) (required)')
-	providergroup.add_argument('-u', '--username', dest='username', action='store',
-							help='Your IPTV username (required)')
-	providergroup.add_argument('-p', '--password', dest='password', action='store',
-							help='Your IPTV password (required)')
-	# Options
-	parser.add_argument('-i', '--iptvtypes', dest='iptvtypes', action='store_true',
-						help='Treat all stream references as IPTV stream type. (required for some enigma boxes)')
-	parser.add_argument('-sttv', '--streamtype_tv', dest='sttv', action='store', type=int,
-						help='Stream type for TV (e.g. 1, 4097, 5001 or 5002) overrides iptvtypes')
-	parser.add_argument('-stvod', '--streamtype_vod', dest='stvod', action='store', type=int,
-						help='Stream type for VOD (e.g. 4097, 5001 or 5002) overrides iptvtypes')
-	parser.add_argument('-M', '--multivod', dest='multivod', action='store_true',
-						help='Create multiple VOD bouquets rather single VOD bouquet')
-	parser.add_argument('-a', '--allbouquet', dest='allbouquet', action='store_true',
-						help='Create all channels bouquet')
-	parser.add_argument('-P', '--picons', dest='picons', action='store_true',
-						help='Automatically download of Picons, this option will slow the execution')
-	parser.add_argument('-q', '--iconpath', dest='iconpath', action='store',
-						help='Option path to store picons, if not supplied defaults to /usr/share/enigma2/picon/')
-	parser.add_argument('-xs', '--xcludesref', dest='xcludesref', action='store_true',
-						help='Disable service ref overriding from override.xml file')
-	parser.add_argument('-b', '--bouqueturl', dest='bouqueturl', action='store',
-						help='URL to download providers bouquet - to map custom service references')
-	parser.add_argument('-bd', '--bouquetdownload', dest='bouquetdownload', action='store_true',
-						help='Download providers bouquet (use default url) - to map custom service references')
-	parser.add_argument('-bt', '--bouquettop', dest='bouquettop', action='store_true',
-						help='Place IPTV bouquets at top')
-	parser.add_argument('-U', '--uninstall', dest='uninstall', action='store_true',
-						help='Uninstall all changes made by this script')
-	parser.add_argument('-V', '--version', action='version', version=program_version_message)
-	return parser
+def get_arguments():
+	"""Arguments of the command line, the names are the ones of ProviderConfig"""
+	parser = ArgumentParser(description=__doc__, formatter_class=RawDescriptionHelpFormatter,
+							epilog='Without a playlist all providers of {} are updated.'.format(Config.get_path()))
+	parser.add_argument('-m', '--m3uurl', dest='m3u_url', help='URL to download m3u data from')
+	parser.add_argument('-e', '--epgurl', dest='epg_url', help='URL source for XML TV epg data sources')
+	parser.add_argument('-n', '--providername', dest='name', help='Host IPTV provider name (e.g. FAB/EPIC)')
+	parser.add_argument('-u', '--username', help='Your IPTV username')
+	parser.add_argument('-p', '--password', help='Your IPTV password')
+	parser.add_argument('-i', '--iptvtypes', dest='iptv_types', action='store_true', help='Treat all stream references as IPTV stream type. (required for some enigma boxes)')
+	parser.add_argument('-sttv', '--streamtype_tv', type=int, help='Stream type for TV (e.g. 1, 4097, 5001 or 5002) overrides iptvtypes')
+	parser.add_argument('-stvod', '--streamtype_vod', type=int, help='Stream type for VOD (e.g. 4097, 5001 or 5002) overrides iptvtypes')
+	parser.add_argument('-M', '--multivod', dest='multi_vod', action='store_true', help='Create multiple VOD bouquets rather single VOD bouquet')
+	parser.add_argument('-a', '--allbouquet', dest='all_bouquet', action='store_true', help='Create all channels bouquet')
+	parser.add_argument('-P', '--picons', action='store_true', help='Automatically download of Picons, this option will slow the execution')
+	parser.add_argument('-q', '--iconpath', dest='icon_path', help='Option path to store picons, if not supplied defaults to {}'.format(PICONSPATH))
+	parser.add_argument('-xs', '--xcludesref', dest='sref_override', action='store_false', help='Disable service ref overriding from override.xml file')
+	parser.add_argument('-b', '--bouqueturl', dest='bouquet_url', help='URL to download providers bouquet - to map custom service references')
+	parser.add_argument('-bd', '--bouquetdownload', dest='bouquet_download', action='store_true', help='Download providers bouquet (use default url) - to map custom service references')
+	parser.add_argument('-bt', '--bouquettop', dest='bouquet_top', action='store_true', help='Place IPTV bouquets at top')
+	parser.add_argument('-U', '--uninstall', action='store_true', help='Uninstall all changes made by this script')
+	return parser.parse_args()
 
 
-def main(argv=None):  # IGNORE:C0111
-	# for testing from the command line, e.g. "python /usr/lib/enigma2/python/Plugins/Extensions/E2m3u2bouquet/e2m3u2bouquet.py"
-	if argv is None:
-		argv = sys.argv
-	else:
-		sys.argv.extend(argv)
-	program_name = os.path.basename(sys.argv[0])
-	program_version = "v%s" % __version__
-	program_build_date = str(__updated__)
-	program_version_message = '%(prog)s {} ({})'.format(program_version, program_build_date)
-	program_shortdesc = __doc__.split("\n")[1]
-	program_license = """{}
-
-  Copyright 2017. All rights reserved.
-  Created on {}.
-  Licensed under GNU GENERAL PUBLIC LICENSE version 3
-  Distributed on an "AS IS" basis without warranties
-  or conditions of any kind, either express or implied.
-
-USAGE
-""".format(program_shortdesc, str(__date__))
-
-	try:
-		# Setup argument parser
-		parser = get_parser_args(program_license, program_version_message)
-		args = parser.parse_args()
-		uninstall = args.uninstall
-
-		# Core program logic starts here
-		socket.setdefaulttimeout(30)
-		display_welcome()
-
-		if uninstall:
-			# Clean up any existing files
-			uninstaller()
-			# reload bouquets
-			reload_bouquets()
-			print("Uninstall only, program exiting ...")
-			sys.exit(1)  # Quit here if we just want to uninstall
-		else:
-			make_config_folder()
-
-		# create provider from command line based setup (if passed)
-		args_config = ProviderConfig()
-		args_config.m3u_url = args.m3uurl
-		args_config.epg_url = args.epgurl
-		args_config.iptv_types = args.iptvtypes
-		args_config.multi_vod = args.multivod
-		args_config.all_bouquet = args.allbouquet
-		args_config.bouquet_url = args.bouqueturl
-		args_config.bouquet_download = args.bouquetdownload
-		args_config.picons = args.picons
-		args_config.icon_path = args.iconpath
-		args_config.sref_override = not args.xcludesref
-		args_config.bouquet_top = args.bouquettop
-		args_config.name = args.providername
-		args_config.username = args.username
-		args_config.password = args.password
-		args_config.streamtype_tv = args.sttv
-		args_config.streamtype_vod = args.stvod
-
-		if args_config.m3u_url:
-			print('\n**************************************')
-			print('E2m3u2bouquet - Command line based setup')
-			print('**************************************\n')
-			args_provider = Provider(args_config)
-			args_provider.process_provider()
-			reload_bouquets()
-			display_end_msg()
-		else:
-			print('\n********************************')
-			print('E2m3u2bouquet - Config based setup')
-			print('********************************\n')
-			e2m3u2b_config = Config()
-			if os.path.isfile(os.path.join(CFGPATH, 'config.xml')):
-				e2m3u2b_config.read_config(os.path.join(CFGPATH, 'config.xml'))
-				providers_updated = False
-
-				for key, provider_config in e2m3u2b_config.providers.items():
-					if provider_config.enabled:
-						if provider_config.name.startswith('Supplier Name'):
-							print("Please enter your details in the config file in - {}".format(os.path.join(CFGPATH, 'config.xml')))
-							sys.exit(2)
-						else:
-							print('\n********************************')
-							print('Config based setup - {}'.format(provider_config.name))
-							print('********************************\n')
-							provider = Provider(provider_config)
-
-							if int(time.time()) - int(provider.config.last_provider_update) > 21600:
-								# wait at least 6 hours (21600s) between update checks
-								providers_updated = provider.provider_update()
-							provider.process_provider()
-					else:
-						print('\nProvider: {} is disabled - skipping.........\n'.format(provider_config.name))
-
-				if providers_updated:
-					e2m3u2b_config.write_config()
-
-				reload_bouquets()
-				display_end_msg()
-			else:
-				e2m3u2b_config.make_default_config(os.path.join(CFGPATH, 'config.xml'))
-				print('Please ensure correct command line options are passed to the program \n'
-					'or populate the config file in {} \n'
-					'for help use --help\n'.format(os.path.join(CFGPATH, 'config.xml')))
-				parser.print_usage()
-				sys.exit(1)
-
-	except KeyboardInterrupt:
-		# handle keyboard interrupt
+def main():
+	"""Command line: python3 /usr/lib/enigma2/python/Plugins/Extensions/E2m3u2bouquet/e2m3u2bouquet.py --help"""
+	args = get_arguments()
+	if args.uninstall:
+		uninstaller()
+		reload_bouquets()
 		return 0
 
-	except Exception as e:
-		if DEBUG:
-			raise e
-		indent = len(program_name) * " "
-		sys.stderr.write(program_name + ": " + repr(e) + "\n")
-		sys.stderr.write(indent + "  for help use --help")
-		return 2
+	config = Config()
+	if args.m3u_url:
+		provider = ProviderConfig()
+		provider.__dict__.update((key, value) for key, value in vars(args).items() if key != 'uninstall')
+		providers = [provider]
+	else:
+		config.read_config()
+		if not config.providers and not os.path.isfile(config.get_path()):
+			config.make_default_config()
+			print('Please enter your providers in {} or use --help'.format(config.get_path()))
+			return 1
+		providers = [x for x in config.providers.values() if x.enabled and not x.name.startswith('Supplier Name')]
+
+	failed = False
+	changed = False
+	for provider_config in providers:
+		provider = Provider(provider_config)
+		try:
+			changed = provider.provider_update() or changed
+			provider.process_provider()
+		except Exception as e:  # go on with the next provider
+			failed = True
+			print('{} failed: {}: {}'.format(provider_config.name, type(e).__name__, e), file=sys.stderr)
+	if changed:
+		config.write_config()
+	reload_bouquets()
+	return int(failed or bool(Status.warnings) or not providers)
 
 
 if __name__ == "__main__":
-	if TESTRUN:
-		EPGIMPORTPATH = "H:/Satelite Stuff/epgimport/"
-		ENIGMAPATH = "H:/Satelite Stuff/enigma2/"
-		PICONSPATH = "H:/Satelite Stuff/picons/"
-		CFGPATH = os.path.join(ENIGMAPATH, 'e2m3u2bouquet/')
 	sys.exit(main())
-else:
-	IMPORTED = True

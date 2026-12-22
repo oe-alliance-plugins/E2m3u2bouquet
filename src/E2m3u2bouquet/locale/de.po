@@ -204,10 +204,10 @@ msgstr "Speichern"
 msgid "Schedule type"
 msgstr "Zeitplantyp"
 
-msgid "Select where to place IPTV bouquets "
+msgid "Select where to place IPTV bouquets"
 msgstr "Auswählen, wo IPTV-Bouquets platziert werden sollen "
 
-msgid "Set the day of time to perform the bouquet update"
+msgid "Set the time of day to perform the bouquet update"
 msgstr ""
 "Legen Sie den Tag und die Uhrzeit fest, an dem die Aktualisierung des "
 "Bouquets erfolgen soll"

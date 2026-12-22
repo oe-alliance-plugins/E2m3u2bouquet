@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: E2m3u2bouquet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-22 23:12+0100\n"
+"POT-Creation-Date: 2026-12-22 23:36+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -38,7 +38,13 @@ msgstr ""
 msgid "All IPTV type:"
 msgstr ""
 
+msgid "All channels"
+msgstr ""
+
 msgid "All on/off"
+msgstr ""
+
+msgid "Applying the override file..."
 msgstr ""
 
 msgid "Assign"
@@ -130,7 +136,19 @@ msgstr ""
 msgid "Create all channels bouquet:"
 msgstr ""
 
+msgid "Creates bouquets from the playlists of IPTV providers"
+msgstr ""
+
+msgid "Creating the EPG sources..."
+msgstr ""
+
+msgid "Creating the bouquets..."
+msgstr ""
+
 msgid "Debug mode"
+msgstr ""
+
+msgid "Default"
 msgstr ""
 
 msgid "Delete"
@@ -141,6 +159,18 @@ msgid "Delete provider {}"
 msgstr ""
 
 msgid "Delete:"
+msgstr ""
+
+msgid "Developers:"
+msgstr ""
+
+msgid "Downloading the bouquet of the provider..."
+msgstr ""
+
+msgid "Downloading the picons..."
+msgstr ""
+
+msgid "Downloading the playlist..."
 msgstr ""
 
 msgid ""
@@ -156,6 +186,9 @@ msgid "EPG and picon of satellite channels:"
 msgstr ""
 
 msgid "EPG time offset:"
+msgstr ""
+
+msgid "EPG url:"
 msgstr ""
 
 msgid "Empty fields of an existing provider are not changed."
@@ -207,9 +240,6 @@ msgstr ""
 msgid "IPTV Bouquet Maker"
 msgstr ""
 
-msgid "IPTV Bouquet Maker - Providers"
-msgstr ""
-
 msgid "IPTV Bouquet Maker Configure"
 msgstr ""
 
@@ -217,6 +247,9 @@ msgid "IPTV TV archive"
 msgstr ""
 
 msgid "IPTV bouquet position"
+msgstr ""
+
+msgid "IPTV favourites"
 msgstr ""
 
 msgid "IPTV for Enigma2 - E2m3u2bouquet plugin"
@@ -244,13 +277,22 @@ msgstr ""
 msgid "Live channels are removed if their name matches this regular expression, e.g. ^###|PPV"
 msgstr ""
 
+msgid "Log"
+msgstr ""
+
 msgid "Log file has been saved to the tmp directory"
+msgstr ""
+
+msgid "M3U url:"
 msgstr ""
 
 msgid "Move"
 msgstr ""
 
 msgid "Move the bouquet with up/down and left/right, OK to finish"
+msgstr ""
+
+msgid "Multi VOD:"
 msgstr ""
 
 msgid "Name of the bouquet with keywords"
@@ -260,6 +302,9 @@ msgid "Name of the bouquet with the matching channels of all providers"
 msgstr ""
 
 msgid "Name:"
+msgstr ""
+
+msgid "New channels"
 msgstr ""
 
 msgid "New provider"
@@ -301,6 +346,9 @@ msgstr ""
 msgid "Password:"
 msgstr ""
 
+msgid "Picons:"
+msgstr ""
+
 msgid "Play"
 msgstr ""
 
@@ -330,6 +378,18 @@ msgid "Put all bouquets of this provider into one bouquet"
 msgstr ""
 
 msgid "Quality filter:"
+msgstr ""
+
+msgid "Reading the channels from the Xtream API..."
+msgstr ""
+
+msgid "Reading the channels of the EPG..."
+msgstr ""
+
+msgid "Reading the new data of the provider..."
+msgstr ""
+
+msgid "Reading the playlist..."
 msgstr ""
 
 msgid "Really close without saving settings?"
@@ -387,13 +447,13 @@ msgstr ""
 msgid "Select bouquets - {}"
 msgstr ""
 
-msgid "Select where to place IPTV bouquets "
-msgstr ""
-
-msgid "Set the day of time to perform the bouquet update"
+msgid "Select where to place IPTV bouquets"
 msgstr ""
 
 msgid "Set the number of hours between automatic bouquet updates"
+msgstr ""
+
+msgid "Set the time of day to perform the bouquet update"
 msgstr ""
 
 msgid "Setup mode:"
@@ -465,16 +525,34 @@ msgstr ""
 msgid "The account of {} has ended on {}"
 msgstr ""
 
+#, python-brace-format
+msgid "The file {} does not exist"
+msgstr ""
+
 msgid "The package python3-twisted-web is missing."
 msgstr ""
 
 msgid "The selection is used at the next update of the bouquets."
 msgstr ""
 
+#, python-brace-format
+msgid "The update has failed: {}"
+msgstr ""
+
+#, python-brace-format
+msgid "The update has finished after {} seconds."
+msgstr ""
+
 msgid "There is already a provider with this name."
 msgstr ""
 
 msgid "There is no TV archive for this channel."
+msgstr ""
+
+msgid "There is no enabled provider."
+msgstr ""
+
+msgid "This plugin is free and should not be resold"
 msgstr ""
 
 msgid "This provider is disabled."
@@ -494,7 +572,13 @@ msgstr ""
 msgid "Too many wrong PINs. Open the screen on the TV again."
 msgstr ""
 
+msgid "Unable to download the playlist"
+msgstr ""
+
 msgid "Unable to read the TV archive from the server."
+msgstr ""
+
+msgid "Unable to save the provider."
 msgstr ""
 
 msgid "Unable to save the selection."
@@ -516,12 +600,6 @@ msgid "Update even if most channels are missing"
 msgstr ""
 
 msgid "Update interval (hours)"
-msgstr ""
-
-msgid ""
-"Update of channels will start.\n"
-"This may take a few minutes.\n"
-"Proceed?"
 msgstr ""
 
 msgid ""
@@ -547,6 +625,9 @@ msgstr ""
 msgid "Warn before an account ends (days)"
 msgstr ""
 
+msgid "With the help of:"
+msgstr ""
+
 msgid "Without EPG"
 msgstr ""
 
@@ -565,6 +646,12 @@ msgstr ""
 msgid "expert"
 msgstr ""
 
+msgid "fixed time"
+msgstr ""
+
+msgid "interval"
+msgstr ""
+
 msgid "never"
 msgstr ""
 
@@ -574,7 +661,14 @@ msgstr ""
 msgid "no UHD"
 msgstr ""
 
+msgid "no channels, the bouquets are not changed"
+msgstr ""
+
 msgid "off"
+msgstr ""
+
+#, python-brace-format
+msgid "only {} instead of {} channels, the bouquets are not changed"
 msgstr ""
 
 msgid "quality"
@@ -584,6 +678,9 @@ msgid "satellite"
 msgstr ""
 
 msgid "simple"
+msgstr ""
+
+msgid "the override file is damaged and is not used"
 msgstr ""
 
 msgid "top"
@@ -599,4 +696,8 @@ msgstr ""
 
 #, python-brace-format
 msgid "{} of {} channels, * = assigned by hand"
+msgstr ""
+
+#, python-brace-format
+msgid "{}: the update has failed ({})"
 msgstr ""

@@ -179,6 +179,18 @@ of entered using the remote
 * Bouquet with keywords for the channels of all providers
 * TV archive (catch-up) of Xtream Codes servers
 
+##### v0.12.0
+* The screens adapt to HD, FHD and WQHD if the skin does not contain them
+* Fix a crash if an update is started while another one is running, and without the EPG Import plugin
+* Fix the channel numbers of the following bouquets if channels are disabled
+* Fix the override file being ignored if the name of a group contains a quotation mark
+* Fix providers being lost or overwritten: names that are already used, the name "New", passwords with ]]>, a damaged config.xml
+* Fix channels with two addresses, names after a space and JPG picons with CMYK colours
+* Fix the EPG import not starting for providers whose name has no latin letters
+* The schedule takes the summer time into account
+* All messages can be translated, the log contains the messages of the update
+* Less memory and faster with large playlists and override files
+
 ---
 
 ### 📜 License Information [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
