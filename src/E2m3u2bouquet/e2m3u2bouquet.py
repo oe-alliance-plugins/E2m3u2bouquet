@@ -258,6 +258,7 @@ class ProviderConfig:
 		self.bouquet_download = False
 		self.bouquet_top = False
 		self.epg_offset = 0
+		self.xtream_api = False
 		self.last_provider_update = 0
 
 
@@ -389,6 +390,14 @@ class Provider:
 				# remove panel bouquet file
 				os.remove(self._panel_bouquet_file)
 
+	@staticmethod
+	def _new_service():
+		return {'tvg-id': '', 'tvg-name': '', 'tvg-logo': '', 'group-title': '', 'stream-name': '',
+				'category_type': 'live', 'has_archive': False,
+				'stream-url': '', 'enabled': True, 'nameOverride': '', 'categoryOverride': '',
+				'serviceRef': '', 'serviceRefOverride': False
+				}
+
 	def _set_streamtypes_vodcats(self, service_dict):
 		"""Set the stream types and VOD categories
 		"""
@@ -401,14 +410,20 @@ class Provider:
 		if (parsed_stream_url.path.endswith('ts') or parsed_stream_url.path.endswith('.m3u8')) \
 				or not ext \
 				and not is_m3u8_vod:
+			self._set_stream_type(service_dict, False)
+		else:
+			service_dict['group-title'] = "VOD - {}".format(service_dict['group-title'])
+			self._set_stream_type(service_dict, True)
+
+	def _set_stream_type(self, service_dict, is_vod):
+		if is_vod:
+			service_dict['category_type'] = 'vod'
+			service_dict['stream-type'] = '4097' if not self.config.streamtype_vod else str(self.config.streamtype_vod)
+		else:
 			service_dict['stream-type'] = '4097' if self.config.iptv_types else '1'
 			if self.config.streamtype_tv:
 				# Set custom TV stream type if supplied - this overrides all_iptv_stream_types
 				service_dict['stream-type'] = str(self.config.streamtype_tv)
-		else:
-			service_dict['category_type'] = 'vod'
-			service_dict['group-title'] = "VOD - {}".format(service_dict['group-title'])
-			service_dict['stream-type'] = '4097' if not self.config.streamtype_vod else str(self.config.streamtype_vod)
 
 	def _parse_map_bouquet_xml(self):
 		"""Check for bouquets within mapping override file and applies if found
@@ -691,6 +706,9 @@ class Provider:
 			return [self.config.epg_url]
 		if self._playlist_epg_urls:
 			return self._playlist_epg_urls
+		account = self._get_xtream_account()
+		if account:
+			return ['{}/xmltv.php?username={}&password={}'.format(account['server'], quote_plus(account['username']), quote_plus(account['password']))]
 		if self.config.epg_url is None:  # command line without epg url
 			return ["http://www.vuplus-community.net/rytec/rytecxmltv-UK.gz"]
 		return []
@@ -794,9 +812,8 @@ class Provider:
 	def _get_safe_provider_filename(self):
 		return get_safe_filename(self.config.name, 'provider{}'.format(self.config.num))
 
-	def process_provider(self):
-		Status.is_running = True
-
+	def prepare_config(self):
+		"""Fill in the defaults and the username and password of the urls"""
 		# Set picon path
 		if self.config.icon_path is None or TESTRUN == 1:
 			self.config.icon_path = PICONSPATH
@@ -822,6 +839,11 @@ class Provider:
 				self.config.bouquet_url = self.config.m3u_url[0:pos + 7] + '?username={}&password={}&type=dreambox&output=ts'.format(
 					quote_plus(self.config.username), quote_plus(self.config.password))
 
+	def load_channels(self):
+		"""Read the channels from the Xtream API or the m3u file"""
+		if self.config.xtream_api and self.load_xtream_channels():
+			return
+
 		# Download panel bouquet
 		if self.config.bouquet_url:
 			self.download_panel_bouquet()
@@ -832,6 +854,12 @@ class Provider:
 		if self._has_m3u_file():
 			# parse m3u file
 			self.parse_m3u()
+
+	def process_provider(self):
+		Status.is_running = True
+
+		self.prepare_config()
+		self.load_channels()
 
 		if self._dictchannels:
 			self.parse_data()
@@ -858,6 +886,91 @@ class Provider:
 		if self.config.provider_update_url and self.config.username and self.config.password:
 			return self._process_provider_update()
 		return False
+
+	def _get_xtream_account(self):
+		"""Server and login if the address of the playlist is one of an Xtream Codes server"""
+		parsed = urlparse(self.config.m3u_url or '')
+		params = parse_qs(parsed.query)
+		if parsed.scheme in ('http', 'https') and parsed.path.endswith('/get.php') and params.get('username') and params.get('password'):
+			return {'server': '{}://{}{}'.format(parsed.scheme, parsed.netloc, parsed.path[:-len('/get.php')]),
+					'username': params['username'][0],
+					'password': params['password'][0],
+					'extension': 'm3u8' if params.get('output', ['ts'])[0] in ('m3u8', 'hls') else 'ts'}
+		return None
+
+	@staticmethod
+	def _xtream_request(account, action=None):
+		params = {'username': account['username'], 'password': account['password']}
+		if action:
+			params['action'] = action
+		with requests.get(account['server'] + '/player_api.php', params=params, headers=myheaders, timeout=DOWNLOAD_TIMEOUT) as r:
+			r.raise_for_status()
+			return r.json()
+
+	def _xtream_list(self, account, action):
+		data = self._xtream_request(account, action)
+		if isinstance(data, dict):  # some servers number the entries
+			data = data.values()
+		return [x for x in data or [] if isinstance(x, dict)]
+
+	def get_account_info(self):
+		"""Return the account data of an Xtream Codes server, None if there are none"""
+		self.prepare_config()
+		account = self._get_xtream_account()
+		if account:
+			try:
+				info = self._xtream_request(account)
+				if isinstance(info, dict) and isinstance(info.get('user_info'), dict):
+					return info['user_info']
+			except Exception as e:  # the message of the exception contains the login
+				print('[e2m3u2b] Xtream API error: ', type(e).__name__)
+		return None
+
+	def load_xtream_channels(self):
+		"""Read live channels and movies from the Xtream API, False if this is not possible"""
+		account = self._get_xtream_account()
+		if not account:
+			return False
+		self._update_status('----Reading channels from the Xtream API----')
+		print('\n{}'.format(Status.message))
+		login = '{}/{}'.format(quote(account['username'], safe=''), quote(account['password'], safe=''))
+		channels = OrderedDict()
+		panel_bouquet = {}
+		try:
+			for action, path, is_vod in (('live', 'live', False), ('vod', 'movie', True)):
+				titles = {}
+				for category in self._xtream_list(account, 'get_{}_categories'.format(action)):
+					title = str(category.get('category_name') or 'None').strip()
+					titles[str(category.get('category_id'))] = 'VOD - {}'.format(title) if is_vod else title
+					channels.setdefault(titles[str(category.get('category_id'))], [])
+				for stream in self._xtream_list(account, 'get_{}_streams'.format(action)):
+					stream_id = to_int(stream.get('stream_id'))
+					name = str(stream.get('name') or '').strip()
+					if not stream_id or not name:
+						continue
+					service_dict = self._new_service()
+					service_dict['stream-name'] = name
+					service_dict['tvg-id'] = str(stream.get('epg_channel_id') or '')
+					service_dict['tvg-logo'] = str(stream.get('stream_icon') or '')
+					service_dict['group-title'] = titles.get(str(stream.get('category_id')), 'VOD - None' if is_vod else 'None')
+					stream_file = '{}.{}'.format(stream_id, (stream.get('container_extension') or 'mp4') if is_vod else account['extension'])
+					service_dict['stream-url'] = '{}/{}/{}/{}'.format(account['server'], path, login, stream_file)
+					self._set_stream_type(service_dict, is_vod)
+					channels.setdefault(service_dict['group-title'], []).append(service_dict)
+					if self.config.bouquet_download and not is_vod:
+						custom_sid = str(stream.get('custom_sid') or '').strip(':').split(':')[-9:]
+						if len(custom_sid) == 9 and any(x.strip('0') for x in custom_sid[2:]):
+							panel_bouquet[stream_file] = ':'.join(custom_sid)
+		except Exception as e:  # the message of the exception contains the login
+			print('[e2m3u2b] Xtream API error, the m3u file is used: ', type(e).__name__)
+			return False
+		channels = OrderedDict((title, streams) for title, streams in channels.items() if streams)
+		if not channels:
+			print('[e2m3u2b] no channels from the Xtream API, the m3u file is used')
+			return False
+		self._dictchannels = channels
+		self._panel_bouquet = panel_bouquet
+		return True
 
 	def download_m3u(self):
 		"""Download m3u file from url"""
@@ -964,11 +1077,7 @@ class Provider:
 				elif 'EXTINF:' in line:  # Info line - work out group and output the line
 					service_valid = False
 					service_pending = True
-					service_dict = {'tvg-id': '', 'tvg-name': '', 'tvg-logo': '', 'group-title': '', 'stream-name': '',
-									'category_type': 'live', 'has_archive': False,
-									'stream-url': '', 'enabled': True, 'nameOverride': '', 'categoryOverride': '',
-									'serviceRef': '', 'serviceRefOverride': False
-									}
+					service_dict = self._new_service()
 					if line.find('tvg-') == -1 and line.find('group-') == -1:
 						# only used if an #EXTGRP line follows
 						name = line.rpartition('",')[2] if '",' in line else line.partition(',')[2]
@@ -1603,6 +1712,8 @@ class Config:
 							provider.bouquet_top = True if child.text == '1' else False
 						if child.tag == 'epgoffset':
 							provider.epg_offset = to_int(child.text)
+						if child.tag == 'xtreamapi':
+							provider.xtream_api = child.text == '1'
 						if child.tag == 'lastproviderupdate':
 							provider.last_provider_update = 0 if child.text is None else child.text.strip()
 						provider.num = provider_num
@@ -1660,6 +1771,7 @@ class Config:
 					f.write('{}<bouquetdownload>{}</bouquetdownload><!-- Download providers bouquet (uses default url) must have username and password set above - to map custom service references -->\r\n'.format(2 * indent, '1' if provider.bouquet_download else '0'))
 					f.write('{}<bouquettop>{}</bouquettop><!-- Place IPTV bouquets at top (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.bouquet_top else '0'))
 					f.write('{}<epgoffset>{}</epgoffset><!-- Hours to add to the times of the EPG (e.g. -1 or 2) -->\r\n'.format(2 * indent, provider.epg_offset))
+					f.write('{}<xtreamapi>{}</xtreamapi><!-- Read the channels from the Xtream API instead of the m3u file (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.xtream_api else '0'))
 					f.write('{}<lastproviderupdate>{}</lastproviderupdate><!-- Internal use -->\r\n'.format(2 * indent, provider.last_provider_update))
 					f.write('{}</supplier>\r\n'.format(indent))
 				f.write('</config>\r\n')

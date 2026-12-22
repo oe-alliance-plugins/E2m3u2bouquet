@@ -252,6 +252,8 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
 
         self.provider_epg_offset = ConfigSelectionNumber(-12, 12, 1, default=0)
         self.provider_epg_offset.value = self.provider.epg_offset
+        self.provider_xtream_api = ConfigYesNo(default=False)
+        self.provider_xtream_api.value = self.provider.xtream_api
         self.create_setup()
         self['pleasewait'].hide()
         self['actions'].setEnabled(True)
@@ -275,6 +277,7 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
                 self.list.append(getConfigListEntry('Picons:', self.provider_picons, _('Automatically download Picons')))
                 self.list.append(getConfigListEntry(_("IPTV bouquet position"), self.provider_bouquet_pos, _('Select where to place IPTV bouquets ')))
                 self.list.append(getConfigListEntry(_('Create all channels bouquet:'), self.provider_all_bouquet, _('Create a bouquet containing all channels')))
+                self.list.append(getConfigListEntry(_('Use Xtream API:'), self.provider_xtream_api, _('Faster with large playlists of Xtream Codes servers (address with get.php). Live channels and movies only, series need the playlist. If it fails the playlist is used')))
                 if self.provider_settings_level.value == 'expert':
                     self.list.append(getConfigListEntry(_('All IPTV type:'), self.provider_iptv_types, _('Normally should be left disabled. Setting to enabled may allow recording on some boxes. If you playback issues (e.g. stuttering on channels) set back to disabled')))
                     self.list.append(getConfigListEntry(_('TV Stream Type:'), self.provider_streamtype_tv, _('Stream type for TV services')))
@@ -325,6 +328,7 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
         self.provider.sref_override = self.provider_sref_override.value
         self.provider.bouquet_download = self.provider_bouquet_download.value
         self.provider.epg_offset = self.provider_epg_offset.value
+        self.provider.xtream_api = self.provider_xtream_api.value
 
         # disable provider if no m3u url
         if not self.provider_m3u_url.value:
@@ -356,6 +360,8 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
         #    self.close()
 
     def key_file(self):
+        if self.provider.provider_hide_urls:
+            return
         path = e2m3u2bouquet.get_local_path(self.provider_m3u_url.value)
         self.session.openWithCallback(self.file_callback, E2m3u2b_File, os.path.dirname(path) if path else '/media/')
 
