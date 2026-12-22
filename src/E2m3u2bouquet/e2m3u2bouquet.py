@@ -17,8 +17,8 @@ import errno
 import re
 import unicodedata
 import datetime
+import io
 import tempfile
-import glob
 import hashlib
 import socket
 from PIL import Image
@@ -34,7 +34,7 @@ except ImportError:
 from argparse import ArgumentParser
 from argparse import RawDescriptionHelpFormatter
 from six.moves import range
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, unescape
 #from Components.config import config
 
 import six
@@ -52,7 +52,7 @@ except (ImportError, ValueError):  # started from the command line
 
 __all__ = []
 __date__ = '2017-06-04'
-__updated__ = '2022-12-29'
+__updated__ = '2026-12-22'
 
 DEBUG = 0
 
@@ -74,6 +74,10 @@ PLACEHOLDER_SERVICE = '#SERVICE 1:832:d:0:0:0:0:0:0:0:'
 myheaders = {
 	'User-Agent': 'Mozilla/5.0 (Windows NT 6.1) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.113 Safari/537.36',
 }
+
+# seconds to connect and to wait for data: some providers need long to create the playlist
+DOWNLOAD_TIMEOUT = (10, 120)
+PICON_TIMEOUT = (5, 15)
 
 
 class CLIError(Exception):
@@ -182,6 +186,11 @@ def xml_escape(string):
 	return escape(string, {'"': '&quot;', "'": "&apos;"})
 
 
+def xml_unescape(string):
+	"""Some playlists contain names and links that are already escaped for xml"""
+	return unescape(string, {'&quot;': '"', '&apos;': "'", '&#39;': "'"})
+
+
 def xml_safe_comment(string):
 	"""Can't have -- in xml comments"""
 	return string.replace('--', '- - ')
@@ -249,7 +258,8 @@ class Provider:
 				logo_url = 'http://{}'.format(logo_url)
 			piconname = self._get_picon_name(channel)
 			picon_file_path = os.path.join(self.config.icon_path, six.ensure_str(piconname))
-			existingpicon = list(filter(os.path.isfile, glob.glob(picon_file_path + '*')))
+			# .None: marker of a failed download
+			existingpicon = any(os.path.isfile(picon_file_path + ext) for ext in ('.png', '.None', ''))
 
 			if not existingpicon:
 				if DEBUG:
@@ -262,7 +272,7 @@ class Provider:
 						sys.stdout.write('.')
 						sys.stdout.flush()
 				try:
-					r = requests.get(logo_url, headers=myheaders, allow_redirects=True)
+					r = requests.get(logo_url, headers=myheaders, allow_redirects=True, timeout=PICON_TIMEOUT)
 					if r.status_code == 200 and r.headers['Content-Type'].split(';')[0].lower().startswith("image/"):
 						with open(picon_file_path, 'wb') as f:
 							f.write(r.content)
@@ -288,21 +298,17 @@ class Provider:
 		"""Check type of image received and convert to png
 		if necessary
 		"""
-		ext = ""
 		# get image type
 		try:
-			import imghdr
-			ext = "." + imghdr.what(picon_file_path)
-		except ImportError:
-			import puremagic
-			ext = puremagic.from_file(picon_file_path)
+			with Image.open(picon_file_path) as image:
+				ext = ".{}".format(image.format.lower())
 		except Exception as e:
 			if DEBUG:
 				print('Picon post processing - not an image or no file', e, picon_file_path)
 			self._picon_create_empty(picon_file_path)
 			return
 		# if image but not png convert to png
-		if (ext is not None) and (ext != '.png'):
+		if ext != '.png':
 			if DEBUG:
 				print('Converting Picon to png')
 			try:
@@ -611,7 +617,7 @@ class Provider:
 				if line.startswith('#NAME'):
 					continue
 				else:
-					if '.suls_iptv_{}'.format(self._get_safe_provider_filename()) not in line:
+					if '.suls_iptv_{}_'.format(self._get_safe_provider_filename()) not in line:
 						current_bouquets_indexes.append(line)
 		return current_bouquets_indexes
 
@@ -721,7 +727,7 @@ class Provider:
 		print('\n{}'.format(Status.message))
 		print('provider update url = ', self.config.provider_update_url)
 		try:
-			r = requests.get(self.config.provider_update_url, headers=myheaders, allow_redirects=True, verify=False)  # verify=False means user created ssl certificates will be accepted
+			r = requests.get(self.config.provider_update_url, headers=myheaders, allow_redirects=True, verify=False, timeout=DOWNLOAD_TIMEOUT)  # verify=False means user created ssl certificates will be accepted
 			if r.status_code == 200:
 				with open(filename, 'wb') as f:
 					f.write(r.content)
@@ -833,7 +839,7 @@ class Provider:
 		if DEBUG:
 			print("m3uurl = {}".format(self.config.m3u_url))
 		try:
-			r = requests.get(self.config.m3u_url, headers=myheaders, allow_redirects=True)  # to get content after redirection
+			r = requests.get(self.config.m3u_url, headers=myheaders, allow_redirects=True, timeout=DOWNLOAD_TIMEOUT)  # to get content after redirection
 			print("[e2m3u2Bouquet] status code=%s" % r.status_code)
 			if r.status_code == 200:
 				with open(filename, 'wb') as f:
@@ -873,26 +879,34 @@ class Provider:
 		service_dict = {}
 		valid_services_found = False
 		service_valid = False
+		service_pending = False  # between the #EXTINF line and the url
 
-		with open(self._m3u_file, "r") as f:
+		# skip a BOM and drop bytes that are not valid utf-8 instead of failing on them
+		with io.open(self._m3u_file, "r", encoding="utf-8-sig", errors="ignore") as f:
 			for line in f:
-				try:
-					six.ensure_text(line)
-				except UnicodeDecodeError:
-					# if can't parse as utf-8 encode back to ascii removing illegal chars
-					line = line.decode('ascii', 'ignore').encode('ascii')
-					# line = unicodedata.normalize('NFKD', unicode(line, 'utf_8', errors='ignore')).encode('ASCII', 'ignore')
+				line = six.ensure_str(line)
 
-				if 'EXTM3U' in line or (line.startswith('#') and not line.startswith('#EXTINF')):  # First line or comments we are not interested
+				if line.startswith('#EXTGRP:'):  # group of the current service, group-title has priority
+					group = xml_unescape(six.ensure_text(line[8:].strip()))
+					if service_pending and group and service_dict['group-title'] in ('', u'None'):
+						service_dict['group-title'] = group
+						service_valid = True
+						valid_services_found = True
+					continue
+				elif 'EXTM3U' in line or (line.startswith('#') and not line.startswith('#EXTINF')):  # First line or comments we are not interested
 					continue
 				elif 'EXTINF:' in line:  # Info line - work out group and output the line
 					service_valid = False
+					service_pending = True
 					service_dict = {'tvg-id': '', 'tvg-name': '', 'tvg-logo': '', 'group-title': '', 'stream-name': '',
 									'category_type': 'live', 'has_archive': False,
 									'stream-url': '', 'enabled': True, 'nameOverride': '', 'categoryOverride': '',
 									'serviceRef': '', 'serviceRefOverride': False
 									}
 					if line.find('tvg-') == -1 and line.find('group-') == -1:
+						# only used if an #EXTGRP line follows
+						name = line.rpartition('",')[2] if '",' in line else line.partition(',')[2]
+						service_dict['stream-name'] = xml_unescape(six.ensure_text(name.strip()))
 						if DEBUG:
 							msg = "No extended playlist info found for this service'"
 							print(msg)
@@ -907,18 +921,19 @@ class Provider:
 
 					# loop through params and build dict
 					for i in range(0, len(channel) - 2, 2):
-						service_dict[channel[i].lower().strip(' =')] = six.ensure_text(channel[i + 1])
+						service_dict[channel[i].lower().strip(' =')] = xml_unescape(six.ensure_text(channel[i + 1]))
 
 					# Get the stream name from end of line (after comma)
 					stream_name_pos = line.rfind('",')
 					if stream_name_pos != -1:
-						service_dict['stream-name'] = six.ensure_text(line[stream_name_pos + 2:].strip())
+						service_dict['stream-name'] = xml_unescape(six.ensure_text(line[stream_name_pos + 2:].strip()))
 
 					# Set default name for any blank groups
 					if service_dict['group-title'] == '':
 						service_dict['group-title'] = u'None'
 					service_valid = True
 				elif ('http:' in line or 'https:' in line or 'rtmp:' in line or 'rtsp:' in line) and service_valid is True:
+					service_pending = False
 					service_dict['stream-url'] = line.strip()
 					self._set_streamtypes_vodcats(service_dict)
 
@@ -1025,7 +1040,7 @@ class Provider:
 		if DEBUG:
 			print("bouqueturl = {}".format(self.config.bouquet_url))
 		try:
-			r = requests.get(self.config.bouquet_url, headers=myheaders, allow_redirects=True)
+			r = requests.get(self.config.bouquet_url, headers=myheaders, allow_redirects=True, timeout=DOWNLOAD_TIMEOUT)
 			if r.status_code == 200:
 				with open(filename, 'wb') as f:
 					f.write(r.content)
@@ -1241,7 +1256,7 @@ class Provider:
 		# clean old bouquets before writing new
 		if self._dictchannels:
 			for fname in os.listdir(ENIGMAPATH):
-				if 'userbouquet.suls_iptv_{}'.format(self._get_safe_provider_filename()) in fname:
+				if 'userbouquet.suls_iptv_{}_'.format(self._get_safe_provider_filename()) in fname:
 					os.remove(os.path.join(ENIGMAPATH, fname))
 		iptv_bouquet_list = []
 
@@ -1263,7 +1278,8 @@ class Provider:
 			if cat in self._dictchannels and cat_enabled:
 				cat_title = get_category_title(cat, self._category_options)
 				# create file
-				cat_filename = get_safe_filename(cat_title, 'cat{}'.format(cat_num))
+				# keep "Sport" and "Sport+" apart, provider names stay as they are (override file names depend on them)
+				cat_filename = get_safe_filename(cat_title.replace('&', 'and').replace('+', '_plus'), 'cat{}'.format(cat_num))
 				provider_filename = self._get_safe_provider_filename()
 
 				if cat in vod_categories and not self.config.multi_vod:
@@ -1395,7 +1411,7 @@ class Config:
 	def make_default_config(self, configfile):
 		print('Default configuration file created in {}\n'.format(os.path.join(CFGPATH, 'config.xml')))
 
-		f = open(configfile, 'wb')
+		f = open(configfile, 'w')
 		f.write("""<!--\r
 	E2m3u2bouquet supplier config file\r
 	Add as many suppliers as required and run the script with no parameters\r

@@ -22,4 +22,4 @@ def _(txt):
 localeInit()
 language.addCallback(localeInit)
 
-__version__ = "0.9.1"
+__version__ = "0.9.2"

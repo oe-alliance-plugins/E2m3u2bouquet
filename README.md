@@ -139,6 +139,17 @@ of entered using the remote
 * use setup.xml
 * remove legacy config
 
+##### v0.9.2
+* Fix m3u import aborting on characters that are not valid UTF-8
+* Fix picon download on Python 3.13 and newer
+* Fix picons missing if another name starts the same ("ITV" and "ITV2")
+* Fix an update of "Sky" removing the bouquets of "Sky2"
+* Separate bouquet files for groups like "Sport" and "Sport+"
+* Groups from #EXTGRP lines
+* Names with &amp;amp; in the playlist
+* Timeouts for all downloads
+* Fix creating the default config from the command line
+
 ---
 
 ### 📜 License Information [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
