@@ -16,7 +16,7 @@ from Screens.Screen import Screen
 from Screens.Setup import Setup
 from Tools.LoadPixmap import LoadPixmap
 
-from . import _, e2m3u2bouquet, log
+from . import PluginLanguageDomain, _, e2m3u2bouquet, log
 from . import plugin as E2m3u2b_Plugin
 from .about import E2m3u2b_About
 from .providers import E2m3u2b_Providers
@@ -140,7 +140,7 @@ class E2m3u2b_Menu(Screen):
 
 class E2m3u2b_Config(Setup):
     def __init__(self, session):
-        Setup.__init__(self, session, "E2m3u2b_Config", plugin="Extensions/E2m3u2bouquet", PluginLanguageDomain="E2m3u2bouquet")
+        Setup.__init__(self, session, "E2m3u2b_Config", "Extensions/E2m3u2bouquet", PluginLanguageDomain)
 
 
 class E2m3u2b_Status(Screen):

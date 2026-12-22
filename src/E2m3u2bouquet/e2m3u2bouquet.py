@@ -45,8 +45,12 @@ if six.PY3:
 else:
 	from urlparse import urlparse, quote, parse_qs, quote_plus
 
+try:
+	from . import __version__
+except (ImportError, ValueError):  # started from the command line
+	__version__ = 'command line'
+
 __all__ = []
-__version__ = '0.9.1'
 __date__ = '2017-06-04'
 __updated__ = '2022-12-29'
 
