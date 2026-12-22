@@ -15,6 +15,7 @@ import errno
 import re
 import unicodedata
 import datetime
+import io
 import tempfile
 import hashlib
 import socket
@@ -29,7 +30,7 @@ from argparse import ArgumentParser
 from argparse import RawDescriptionHelpFormatter
 from xml.sax.saxutils import escape, unescape
 #from Components.config import config
-from urllib.parse import urlparse, quote, parse_qs, quote_plus
+from urllib.parse import urlparse, quote, unquote, parse_qs, quote_plus
 
 import requests
 
@@ -167,6 +168,42 @@ def reload_bouquets():
 			print("bouquets reloaded...")
 
 
+def to_int(value, default=0):
+	try:
+		return int(value)
+	except (TypeError, ValueError):
+		return default
+
+
+def get_local_path(url):
+	"""Return the path of a playlist on the receiver, None for an address on the web"""
+	if url.startswith('file://'):
+		return unquote(url[7:])
+	return url if url.startswith('/') else None
+
+
+def open_playlist(path):
+	"""Open a playlist as text, it can be packed with gzip, xz or zip"""
+	with open(path, 'rb') as f:
+		magic = f.read(6)
+	if magic.startswith(b'\x1f\x8b'):
+		import gzip
+		stream = gzip.open(path)
+	elif magic == b'\xfd7zXZ\x00':
+		import lzma
+		stream = lzma.open(path)
+	elif magic.startswith(b'PK\x03\x04'):
+		import zipfile
+		with zipfile.ZipFile(path) as archive:
+			names = [name for name in archive.namelist() if not name.endswith('/')]
+			names.sort(key=lambda name: not name.lower().endswith(('.m3u', '.m3u8')))
+			stream = archive.open(names[0])
+	else:
+		stream = open(path, 'rb')
+	# skip a BOM and drop bytes that are not valid utf-8 instead of failing on them
+	return io.TextIOWrapper(stream, encoding='utf-8-sig', errors='ignore')
+
+
 def xml_escape(string):
 	return escape(string, {'"': '&quot;', "'": "&apos;"})
 
@@ -217,6 +254,7 @@ class ProviderConfig:
 		self.bouquet_url = ''
 		self.bouquet_download = False
 		self.bouquet_top = False
+		self.epg_offset = 0
 		self.last_provider_update = 0
 
 
@@ -225,6 +263,8 @@ class Provider:
 		self._panel_bouquet_file = ''
 		self._panel_bouquet = {}
 		self._m3u_file = None
+		self._m3u_is_temp = False
+		self._playlist_epg_urls = []
 		self._category_order = []
 		self._category_options = {}
 		self._dictchannels = OrderedDict()
@@ -546,7 +586,10 @@ class Provider:
 		"""
 		if not channel['stream-name'].startswith('placeholder_'):
 			title = get_service_title(channel)
-			f.write("#SERVICE {}:{}:{}\n".format(channel['serviceRef'], quote(channel['stream-url']), title))
+			url = channel['stream-url']
+			if url and channel.get('http-headers') and '#' not in url:
+				url = '{}#{}'.format(url, channel['http-headers'])
+			f.write("#SERVICE {}:{}:{}\n".format(channel['serviceRef'], quote(url), title))
 			f.write("#DESCRIPTION {}\n".format(title))
 		else:
 			f.write('{}\n'.format(PLACEHOLDER_SERVICE))
@@ -639,8 +682,18 @@ class Provider:
 		print(Status.message)
 		return bouquet_indexes
 
-	def _create_epgimport_source(self, sources, group=None):
-		"""Create epg-importer source file
+	def _get_epg_feeds(self):
+		"""Addresses of the EPG: the setting, else the ones of the playlist"""
+		if self.config.epg_url:
+			return [self.config.epg_url]
+		if self._playlist_epg_urls:
+			return self._playlist_epg_urls
+		if self.config.epg_url is None:  # command line without epg url
+			return ["http://www.vuplus-community.net/rytec/rytecxmltv-UK.gz"]
+		return []
+
+	def _create_epgimport_source(self, feeds, group=None):
+		"""Create epg-importer source file, feeds is a list with the alternative addresses of each feed
 		"""
 		indent = "  "
 		provider_safe_filename = self._get_safe_provider_filename()
@@ -652,15 +705,23 @@ class Provider:
 		source_filename = os.path.join(EPGIMPORTPATH, 'suls_iptv_{}.sources.xml'
 									.format(get_safe_filename(source_name)))
 
-		with open(os.path.join(EPGIMPORTPATH, source_filename), "w+", encoding='utf-8') as f:
+		if not feeds:
+			if os.path.isfile(source_filename):
+				os.remove(source_filename)
+			return
+
+		offset = ' offset="{:+03d}00"'.format(self.config.epg_offset) if self.config.epg_offset else ''
+		with open(source_filename, "w+", encoding='utf-8') as f:
 			f.write('<sources>\n')
 			f.write('{}<sourcecat sourcecatname="IPTV Bouquet Maker - E2m3u2bouquet">\n'.format(indent))
-			f.write('{}<source type="gen_xmltv" nocheck="1" channels="{}">\n'
-					.format(2 * indent, channels_filename))
-			f.write('{}<description>{}</description>\n'.format(3 * indent, xml_escape(source_name)))
-			for source in sources:
-				f.write('{}<url><![CDATA[{}]]></url>\n'.format(3 * indent, source))
-			f.write('{}</source>\n'.format(2 * indent))
+			for num, urls in enumerate(feeds, 1):
+				description = source_name if num == 1 else '{} {}'.format(source_name, num)
+				f.write('{}<source type="gen_xmltv" nocheck="1"{} channels="{}">\n'
+						.format(2 * indent, offset, channels_filename))
+				f.write('{}<description>{}</description>\n'.format(3 * indent, xml_escape(description)))
+				for url in urls:
+					f.write('{}<url><![CDATA[{}]]></url>\n'.format(3 * indent, url))
+				f.write('{}</source>\n'.format(2 * indent))
 			f.write('{}</sourcecat>\n'.format(indent))
 			f.write('</sources>\n')
 
@@ -733,9 +794,6 @@ class Provider:
 	def process_provider(self):
 		Status.is_running = True
 
-		# Set epg to rytec if nothing else provided
-		if self.config.epg_url is None:
-			self.config.epg_url = "http://www.vuplus-community.net/rytec/rytecxmltv-UK.gz"
 		# Set picon path
 		if self.config.icon_path is None or TESTRUN == 1:
 			self.config.icon_path = PICONSPATH
@@ -748,7 +806,8 @@ class Provider:
 
 		# Replace USERNAME & PASSWORD placeholders in urls
 		self.config.m3u_url = self.config.m3u_url.replace('USERNAME', quote_plus(self.config.username)).replace('PASSWORD', quote_plus(self.config.password))
-		self.config.epg_url = self.config.epg_url.replace('USERNAME', quote_plus(self.config.username)).replace('PASSWORD', quote_plus(self.config.password))
+		if self.config.epg_url:
+			self.config.epg_url = self.config.epg_url.replace('USERNAME', quote_plus(self.config.username)).replace('PASSWORD', quote_plus(self.config.password))
 		if self.config.bouquet_download and self.config.bouquet_url:
 			self.config.bouquet_url = self.config.bouquet_url.replace('USERNAME', quote_plus(self.config.username)).replace('PASSWORD', quote_plus(self.config.password))
 
@@ -799,27 +858,58 @@ class Provider:
 
 	def download_m3u(self):
 		"""Download m3u file from url"""
-		path = tempfile.gettempdir()
-		filename = os.path.join(path, 'e2m3u2bouquet.m3u')
+		self._m3u_file = None
+		self._m3u_is_temp = False
+		local_path = get_local_path(self.config.m3u_url)
+		if local_path:
+			if os.path.isfile(local_path):
+				self._m3u_file = local_path
+			else:
+				self._update_status('m3u file not found: {}'.format(local_path))
+				print(Status.message)
+			return
+
 		self._update_status('----Downloading m3u file----')
 
 		print("\n{}".format(Status.message))
 		if DEBUG:
 			print("m3uurl = {}".format(self.config.m3u_url))
-		try:
-			r = requests.get(self.config.m3u_url, headers=myheaders, allow_redirects=True, timeout=DOWNLOAD_TIMEOUT)  # to get content after redirection
-			print("[e2m3u2Bouquet] status code=%s" % r.status_code)
-			if r.status_code == 200:
-				with open(filename, 'wb') as f:
-					f.write(r.content)
-			else:
-				filename = None
-		except Exception:
+		handle, filename = tempfile.mkstemp(prefix='e2m3u2bouquet', suffix='.m3u')
+		downloaded = False
+		with os.fdopen(handle, 'wb') as f:
+			try:
+				with requests.get(self.config.m3u_url, headers=myheaders, allow_redirects=True, timeout=DOWNLOAD_TIMEOUT, stream=True) as r:
+					print("[e2m3u2Bouquet] status code=%s" % r.status_code)
+					if r.status_code == 200:
+						for chunk in r.iter_content(65536):
+							f.write(chunk)
+						downloaded = True
+			except Exception as e:
+				print('[e2m3u2b] m3u download error: ', type(e).__name__)
+		if downloaded:
+			self._m3u_file = filename
+			self._m3u_is_temp = True
+		else:
+			os.remove(filename)
 			self._update_status('Unable to download m3u file from url')
 			print(Status.message)
-			filename = None
-		self._m3u_file = filename
-		# print("[e2m3u2Bouquet] filename=%s" % filename)
+
+	def _parse_m3u_header(self, line):
+		"""Addresses of the EPG in the first line of the playlist"""
+		for urls in re.findall(r'(?:url-tvg|x-tvg-url|tvg-url|url-epg)\s*=\s*"([^"]*)"', line, re.IGNORECASE):
+			for url in re.split(r'\s*,\s*(?=https?://)', xml_unescape(urls.strip())):
+				if url.startswith(('http://', 'https://')) and url not in self._playlist_epg_urls:
+					self._playlist_epg_urls.append(url)
+
+	@staticmethod
+	def _get_http_headers(service_dict, options):
+		"""HTTP headers for the player, from #EXTVLCOPT lines or attributes of the #EXTINF line"""
+		headers = []
+		for header, names in (('User-Agent', ('http-user-agent', 'user-agent')), ('Referer', ('http-referrer', 'http-referer'))):
+			value = next((source[name] for source in (options, service_dict) for name in names if source.get(name)), None)
+			if value:
+				headers.append('{}={}'.format(header, value.replace('&', '%26')))
+		return '&'.join(headers)
 
 	def parse_m3u(self):
 		"""core parsing routine"""
@@ -848,9 +938,9 @@ class Provider:
 		valid_services_found = False
 		service_valid = False
 		service_pending = False  # between the #EXTINF line and the url
+		vlc_options = {}
 
-		# skip a BOM and drop bytes that are not valid utf-8 instead of failing on them
-		with open(self._m3u_file, "r", encoding="utf-8-sig", errors="ignore") as f:
+		with open_playlist(self._m3u_file) as f:
 			for line in f:
 				if line.startswith('#EXTGRP:'):  # group of the current service, group-title has priority
 					group = xml_unescape(line[8:].strip())
@@ -859,7 +949,14 @@ class Provider:
 						service_valid = True
 						valid_services_found = True
 					continue
-				elif 'EXTM3U' in line or (line.startswith('#') and not line.startswith('#EXTINF')):  # First line or comments we are not interested
+				elif line.startswith('#EXTVLCOPT:'):
+					name, _sep, value = line[11:].partition('=')
+					vlc_options[name.strip().lower()] = value.strip()
+					continue
+				elif 'EXTM3U' in line:
+					self._parse_m3u_header(line)
+					continue
+				elif (line.startswith('#') and not line.startswith('#EXTINF')):  # comments we are not interested
 					continue
 				elif 'EXTINF:' in line:  # Info line - work out group and output the line
 					service_valid = False
@@ -901,6 +998,8 @@ class Provider:
 				elif ('http:' in line or 'https:' in line or 'rtmp:' in line or 'rtsp:' in line) and service_valid is True:
 					service_pending = False
 					service_dict['stream-url'] = line.strip()
+					service_dict['http-headers'] = self._get_http_headers(service_dict, vlc_options)
+					vlc_options = {}
 					self._set_streamtypes_vodcats(service_dict)
 
 					if service_dict['group-title'] not in self._dictchannels:
@@ -916,7 +1015,7 @@ class Provider:
 
 		if not DEBUG:
 			# remove m3u file
-			if os.path.isfile(self._m3u_file):
+			if self._m3u_is_temp and os.path.isfile(self._m3u_file):
 				os.remove(self._m3u_file)
 
 	def parse_data(self):
@@ -1363,11 +1462,11 @@ class Provider:
 				f.write('</channels>\n')
 
 			# create epg-importer sources file for providers feed
-			self._create_epgimport_source([self.config.epg_url])
+			self._create_epgimport_source([[url] for url in self._get_epg_feeds()])
 
 			# create epg-importer sources file for additional feeds
 			for group in self._xmltv_sources_list:
-				self._create_epgimport_source(self._xmltv_sources_list[group], group)
+				self._create_epgimport_source([self._xmltv_sources_list[group]], group)
 
 
 class Config:
@@ -1479,6 +1578,8 @@ class Config:
 							provider.bouquet_download = True if child.text == '1' else False
 						if child.tag == 'bouquettop':
 							provider.bouquet_top = True if child.text == '1' else False
+						if child.tag == 'epgoffset':
+							provider.epg_offset = to_int(child.text)
 						if child.tag == 'lastproviderupdate':
 							provider.last_provider_update = 0 if child.text is None else child.text.strip()
 						provider.num = provider_num
@@ -1535,6 +1636,7 @@ class Config:
 					f.write('{}<bouqueturl><![CDATA[{}]]></bouqueturl><!-- (Optional) url to download providers bouquet - to map custom service references -->\r\n'.format(2 * indent, provider.bouquet_url))
 					f.write('{}<bouquetdownload>{}</bouquetdownload><!-- Download providers bouquet (uses default url) must have username and password set above - to map custom service references -->\r\n'.format(2 * indent, '1' if provider.bouquet_download else '0'))
 					f.write('{}<bouquettop>{}</bouquettop><!-- Place IPTV bouquets at top (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.bouquet_top else '0'))
+					f.write('{}<epgoffset>{}</epgoffset><!-- Hours to add to the times of the EPG (e.g. -1 or 2) -->\r\n'.format(2 * indent, provider.epg_offset))
 					f.write('{}<lastproviderupdate>{}</lastproviderupdate><!-- Internal use -->\r\n'.format(2 * indent, provider.last_provider_update))
 					f.write('{}</supplier>\r\n'.format(indent))
 				f.write('</config>\r\n')

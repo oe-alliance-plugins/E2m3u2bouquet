@@ -2,8 +2,9 @@ import os
 
 from Components.ActionMap import ActionMap
 from Components.Button import Button
-from Components.config import ConfigEnableDisable, ConfigPassword, ConfigSelection, ConfigText, ConfigYesNo, getConfigListEntry
+from Components.config import ConfigEnableDisable, ConfigPassword, ConfigSelection, ConfigSelectionNumber, ConfigText, ConfigYesNo, getConfigListEntry
 from Components.ConfigList import ConfigListScreen
+from Components.FileList import FileList
 from Components.Label import Label
 from Components.Sources.List import List
 from enigma import eTimer
@@ -148,9 +149,11 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
     <ePixmap pixmap="skin_default/buttons/red.png" position="0,0" size="140,40" transparent="1" alphatest="on" />
     <ePixmap pixmap="skin_default/buttons/green.png" position="140,0" size="140,40" transparent="1" alphatest="on" />
     <ePixmap pixmap="skin_default/buttons/yellow.png" position="280,0" size="140,40" transparent="1" alphatest="on" />
+    <ePixmap pixmap="skin_default/buttons/blue.png" position="420,0" size="140,40" transparent="1" alphatest="on" />
     <widget name="key_red" position="0,0" size="140,40" valign="center" halign="center" zPosition="4"  foregroundColor="white" font="Regular;20" transparent="1" shadowColor="background" shadowOffset="-2,-2" />
     <widget name="key_green" position="140,0" size="140,40" valign="center" halign="center" zPosition="4"  foregroundColor="white" font="Regular;20" transparent="1" shadowColor="background" shadowOffset="-2,-2" />
     <widget name="key_yellow" position="280,0" size="140,40" valign="center" halign="center" zPosition="4"  foregroundColor="white" font="Regular;20" transparent="1" shadowColor="background" shadowOffset="-2,-2" />
+    <widget name="key_blue" position="420,0" size="140,40" valign="center" halign="center" zPosition="4"  foregroundColor="white" font="Regular;20" transparent="1" shadowColor="background" shadowOffset="-2,-2" />
     <widget name="config" position="10,60" size="590,330" scrollbarMode="showOnDemand" />
     <widget name="description" position="10,410" size="590,80" font="Regular;18" halign="center" valign="top" transparent="0" zPosition="1"/>
     <widget name="pleasewait" position="10,60" size="590,350" font="Regular;18" halign="center" valign="center" transparent="0" zPosition="2"/>
@@ -183,12 +186,14 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
                                         'red': self.keyCancel,
                                         'green': self.keySave,
                                         'yellow': self.key_delete,
+                                        'blue': self.key_file,
                                         'menu': self.keyCancel,
                                     }, -2)
 
         self['key_red'] = Button(_('Cancel'))
         self['key_green'] = Button(_('Save'))
         self['key_yellow'] = Button(_('Delete'))
+        self['key_blue'] = Button(_('File'))
         self['description'] = Label()
         self['pleasewait'] = Label()
         self["config"].onSelectionChanged.append(self.selectionChanged)
@@ -245,6 +250,8 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
         self.provider_bouquet_download = ConfigEnableDisable(default=False)
         self.provider_bouquet_download.value = self.provider.bouquet_download
 
+        self.provider_epg_offset = ConfigSelectionNumber(-12, 12, 1, default=0)
+        self.provider_epg_offset.value = self.provider.epg_offset
         self.create_setup()
         self['pleasewait'].hide()
         self['actions'].setEnabled(True)
@@ -260,8 +267,8 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
             if self.provider_enabled.value:
                 self.list.append(getConfigListEntry(_('Setup mode:'), self.provider_settings_level, _('Choose level of settings. Expert shows all options')))
                 if not self.provider.provider_hide_urls:
-                    self.list.append(getConfigListEntry('M3U url:', self.provider_m3u_url, _('Providers M3U url. USERNAME & PASSWORD will be replaced by values below')))
-                    self.list.append(getConfigListEntry('EPG url:', self.provider_epg_url, _('Providers EPG url. USERNAME & PASSWORD will be replaced by values below')))
+                    self.list.append(getConfigListEntry('M3U url:', self.provider_m3u_url, _('Address of the playlist or the path of a file on the receiver, also packed (gz, xz, zip). Press the blue key to select a file. USERNAME & PASSWORD will be replaced by values below')))
+                    self.list.append(getConfigListEntry('EPG url:', self.provider_epg_url, _('Address of the EPG, leave it empty to use the one of the playlist. USERNAME & PASSWORD will be replaced by values below')))
                 self.list.append(getConfigListEntry(_('Username:'), self.provider_username, _('If set will replace USERNAME placeholder in urls')))
                 self.list.append(getConfigListEntry(_('Password:'), self.provider_password, _('If set will replace PASSWORD placeholder in urls')))
                 self.list.append(getConfigListEntry('Multi VOD:', self.provider_multi_vod, _('Enable to create multiple VOD bouquets rather than single VOD bouquet')))
@@ -274,6 +281,7 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
                     self.list.append(getConfigListEntry(_('VOD Stream Type:'), self.provider_streamtype_vod, _('Stream type for VOD services')))
                     self.list.append(getConfigListEntry(_("Override service refs"), self.provider_sref_override, _('Should be left disabled unless you need to use the override.xml to override service refs (e.g. for DVB to IPTV EPG mapping)')))
                     self.list.append(getConfigListEntry(_("Check providers bouquet"), self.provider_bouquet_download, _('Enable this option to check and use providers custom service refs')))
+                    self.list.append(getConfigListEntry(_('EPG time offset:'), self.provider_epg_offset, _('Hours to add to the times of the EPG if all programmes are shown too early or too late')))
 
         self['config'].list = self.list
         self['config'].setList(self.list)
@@ -296,6 +304,7 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
         # if delete is set to true or empty name show message box to confirm deletion
         if self.provider_name.value == '' or self.provider_delete.value:
             self.session.openWithCallback(self.delete_confirm, MessageBox, _('Confirm deletion of provider {}').format(previous_name))
+            return
         self.provider.enabled = self.provider_enabled.value
         self.provider.name = self.provider_name.value
         self.provider.settings_level = self.provider_settings_level.value
@@ -315,6 +324,7 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
         self.provider.streamtype_vod = self.provider_streamtype_vod.value.strip()
         self.provider.sref_override = self.provider_sref_override.value
         self.provider.bouquet_download = self.provider_bouquet_download.value
+        self.provider.epg_offset = self.provider_epg_offset.value
 
         # disable provider if no m3u url
         if not self.provider_m3u_url.value:
@@ -345,6 +355,15 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
         #else:
         #    self.close()
 
+    def key_file(self):
+        path = e2m3u2bouquet.get_local_path(self.provider_m3u_url.value)
+        self.session.openWithCallback(self.file_callback, E2m3u2b_File, os.path.dirname(path) if path else '/media/')
+
+    def file_callback(self, path=None):
+        if path:
+            self.provider_m3u_url.value = path
+            self.create_setup()
+
     def key_delete(self):
         self.session.openWithCallback(self.delete_confirm, MessageBox, _('Confirm deletion of provider {}').format(self.provider.name))
 
@@ -355,3 +374,37 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
         self.e2m3u2b_config.providers.pop(self.provider.name, None)
         self.e2m3u2b_config.write_config()
         self.close()
+
+
+class E2m3u2b_File(Screen):
+    skin = """
+    <screen position="center,center" size="600,500">
+    <ePixmap pixmap="skin_default/buttons/red.png" position="0,0" size="140,40" transparent="1" alphatest="on" />
+    <ePixmap pixmap="skin_default/buttons/green.png" position="140,0" size="140,40" transparent="1" alphatest="on" />
+    <widget name="key_red" position="0,0" size="140,40" valign="center" halign="center" zPosition="4" foregroundColor="white" font="Regular;20" transparent="1" shadowColor="background" shadowOffset="-2,-2" />
+    <widget name="key_green" position="140,0" size="140,40" valign="center" halign="center" zPosition="4" foregroundColor="white" font="Regular;20" transparent="1" shadowColor="background" shadowOffset="-2,-2" />
+    <widget name="list" position="10,50" size="580,430" scrollbarMode="showOnDemand" />
+    </screen>"""
+
+    def __init__(self, session, directory):
+        Screen.__init__(self, session)
+        self.setTitle(_('Select a playlist'))
+        self['key_red'] = Button(_('Cancel'))
+        self['key_green'] = Button(_('Select'))
+        self['list'] = FileList(directory if os.path.isdir(directory) else None, matchingPattern=r'^.*\.([mM]3[uU]8?|gz|xz|zip)$')
+        self['actions'] = ActionMap(['OkCancelActions', 'ColorActions'],
+                                    {
+                                        'ok': self.key_ok,
+                                        'green': self.key_ok,
+                                        'red': self.key_cancel,
+                                        'cancel': self.key_cancel,
+                                    }, -2)
+
+    def key_ok(self):
+        if self['list'].canDescent():
+            self['list'].descent()
+        elif self['list'].getFilename():
+            self.close(os.path.join(self['list'].getCurrentDirectory() or '/', self['list'].getFilename()))
+
+    def key_cancel(self):
+        self.close(None)
