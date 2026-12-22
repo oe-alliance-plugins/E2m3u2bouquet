@@ -1,14 +1,14 @@
 # SOME DESCRIPTIVE TITLE.
 # Copyright (C) YEAR THE PACKAGE'S COPYRIGHT HOLDER
-# This file is distributed under the same license as the PACKAGE package.
+# This file is distributed under the same license as the E2m3u2bouquet package.
 # FIRST AUTHOR <EMAIL@ADDRESS>, YEAR.
 #
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: PACKAGE VERSION\n"
+"Project-Id-Version: E2m3u2bouquet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2022-10-21 11:46+0200\n"
+"POT-Creation-Date: 2026-12-22 22:48+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -20,10 +20,22 @@ msgstr ""
 msgid "About"
 msgstr ""
 
+msgid "Account information"
+msgstr ""
+
 msgid "Add"
 msgstr ""
 
+msgid "Address of the EPG, leave it empty to use the one of the playlist. USERNAME & PASSWORD will be replaced by values below"
+msgstr ""
+
+msgid "Address of the playlist or the path of a file on the receiver, also packed (gz, xz, zip). Press the blue key to select a file. USERNAME & PASSWORD will be replaced by values below"
+msgstr ""
+
 msgid "All IPTV type:"
+msgstr ""
+
+msgid "All on/off"
 msgstr ""
 
 msgid "Attempt Epg Import"
@@ -39,6 +51,15 @@ msgid "Automatically download Picons"
 msgstr ""
 
 msgid "Automatically run Epg Import after bouquet update"
+msgstr ""
+
+msgid "Bouquet with new channels:"
+msgstr ""
+
+msgid "Bouquets"
+msgstr ""
+
+msgid "Bouquets in one folder:"
 msgstr ""
 
 msgid "Cancel"
@@ -59,13 +80,20 @@ msgstr ""
 msgid "Configure"
 msgstr ""
 
+#, python-brace-format
 msgid "Confirm deletion of provider {}"
+msgstr ""
+
+msgid "Connections:"
 msgstr ""
 
 msgid "Create Bouquets"
 msgstr ""
 
 msgid "Create a bouquet containing all channels"
+msgstr ""
+
+msgid "Create a bouquet with the channels the provider has added in the last 7 days"
 msgstr ""
 
 msgid "Create all channels bouquet:"
@@ -77,6 +105,7 @@ msgstr ""
 msgid "Delete"
 msgstr ""
 
+#, python-brace-format
 msgid "Delete provider {}"
 msgstr ""
 
@@ -88,12 +117,17 @@ msgid ""
 "Please install the EPG Import plugin"
 msgstr ""
 
+#, python-brace-format
 msgid "EPG Import: Importing {} {} events"
+msgstr ""
+
+msgid "EPG time offset:"
 msgstr ""
 
 msgid "Enable debug mode. Do not enable unless requested"
 msgstr ""
 
+#, python-brace-format
 msgid "Enable provider {}"
 msgstr ""
 
@@ -110,6 +144,18 @@ msgid "Enabled:"
 msgstr ""
 
 msgid "Exit"
+msgstr ""
+
+msgid "Expires:"
+msgstr ""
+
+msgid "Faster with large playlists of Xtream Codes servers (address with get.php). Live channels and movies only, series need the playlist. If it fails the playlist is used"
+msgstr ""
+
+msgid "File"
+msgstr ""
+
+msgid "Hours to add to the times of the EPG if all programmes are shown too early or too late"
 msgstr ""
 
 msgid "IPTV Bouquet Maker"
@@ -133,13 +179,32 @@ msgstr ""
 msgid "If set will replace USERNAME placeholder in urls"
 msgstr ""
 
+msgid "Keep only the first of several channels with the same name in a bouquet"
+msgstr ""
+
+#, python-brace-format
 msgid "Last channel update: {}"
+msgstr ""
+
+msgid "Live channels are removed if their name matches this regular expression, e.g. ^###|PPV"
 msgstr ""
 
 msgid "Log file has been saved to the tmp directory"
 msgstr ""
 
+msgid "Move"
+msgstr ""
+
+msgid "Move the bouquet with up/down and left/right, OK to finish"
+msgstr ""
+
 msgid "Name:"
+msgstr ""
+
+msgid "No account information. It is only available for playlists of Xtream Codes servers."
+msgstr ""
+
+msgid "No bouquets found. Check the address of the playlist."
 msgstr ""
 
 msgid "No providers please add one (use green button) or create config.xml file"
@@ -157,6 +222,7 @@ msgstr ""
 msgid "Please wait..."
 msgstr ""
 
+#, python-brace-format
 msgid "Provider Configure - {}"
 msgstr ""
 
@@ -166,10 +232,22 @@ msgstr ""
 msgid "Providers"
 msgstr ""
 
-msgid "Providers EPG url. USERNAME & PASSWORD will be replaced by values below"
+msgid "Put all bouquets of this provider into one bouquet"
 msgstr ""
 
-msgid "Providers M3U url. USERNAME & PASSWORD will be replaced by values below"
+msgid "Quality filter:"
+msgstr ""
+
+msgid "Really close without saving settings?"
+msgstr ""
+
+msgid "Remove SD channels if the same bouquet contains them in HD or UHD, or remove all UHD channels"
+msgstr ""
+
+msgid "Remove channels (regex):"
+msgstr ""
+
+msgid "Remove duplicate channels:"
 msgstr ""
 
 msgid "Reset Bouquets"
@@ -182,6 +260,19 @@ msgid "Save"
 msgstr ""
 
 msgid "Schedule type"
+msgstr ""
+
+msgid "Select"
+msgstr ""
+
+msgid "Select a playlist"
+msgstr ""
+
+msgid "Select and sort bouquets"
+msgstr ""
+
+#, python-brace-format
+msgid "Select bouquets - {}"
 msgstr ""
 
 msgid "Select where to place IPTV bouquets "
@@ -217,6 +308,9 @@ msgstr ""
 msgid "Status"
 msgstr ""
 
+msgid "Status:"
+msgstr ""
+
 msgid "Stream type for TV services"
 msgstr ""
 
@@ -226,12 +320,24 @@ msgstr ""
 msgid "TV Stream Type:"
 msgstr ""
 
+msgid "The selection is used at the next update of the bouquets."
+msgstr ""
+
+msgid "This provider is disabled."
+msgstr ""
+
 msgid ""
 "This will remove the IPTV Bouquets and Epg Importer configs that have been created.\n"
 "Proceed?"
 msgstr ""
 
 msgid "Time to start update"
+msgstr ""
+
+msgid "Unable to save the selection. Is the override file damaged?"
+msgstr ""
+
+msgid "Update"
 msgstr ""
 
 msgid "Update bouquets at startup"
@@ -251,7 +357,13 @@ msgid ""
 "Proceed?"
 msgstr ""
 
+msgid "Update only this provider"
+msgstr ""
+
 msgid "Update still in progress. Please wait."
+msgstr ""
+
+msgid "Use Xtream API:"
 msgstr ""
 
 msgid "Username:"
@@ -266,8 +378,24 @@ msgstr ""
 msgid "expert"
 msgstr ""
 
+msgid "never"
+msgstr ""
+
+msgid "no SD if available in HD"
+msgstr ""
+
+msgid "no UHD"
+msgstr ""
+
+msgid "off"
+msgstr ""
+
 msgid "simple"
 msgstr ""
 
 msgid "top"
+msgstr ""
+
+#, python-brace-format
+msgid "{} of {} bouquets enabled"
 msgstr ""

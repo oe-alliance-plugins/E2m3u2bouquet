@@ -13,9 +13,9 @@
 Creates Enigma2 bouquets, picons and the EPG import sources from the m3u playlists of IPTV providers.
 
 **Key features**
-- **Providers:** several m3u playlists, each with its own settings, set up on the receiver or in `config.xml`
+- **Providers:** several m3u playlists (web address or file) or Xtream Codes accounts, each with its own settings, set up on the receiver or in `config.xml`
 - **Bouquets:** one per group, one with all channels, VOD in one bouquet or split
-- **Customising:** order, names and groups can be changed in an override file
+- **Customising:** select and sort the bouquets with the remote control, filters for channels, names and groups can be changed in an override file
 - **EPG:** creates the sources for the EPG-Importer plugin and can start the import
 - **Picons:** downloads the logos of the playlist
 - **Update:** by hand, at the start of the receiver or on a schedule
@@ -149,6 +149,20 @@ of entered using the remote
 * Names with &amp;amp; in the playlist
 * Timeouts for all downloads
 * Fix creating the default config from the command line
+
+##### v0.10.0
+* Python 3 only
+* Playlists on the receiver, also packed (gz, xz, zip)
+* Xtream API as an alternative to the playlist, account information
+* Select and sort the bouquets with the remote control
+* Update a single provider
+* EPG address of the playlist, time offset for the EPG
+* User agent and referrer of the playlist (#EXTVLCOPT)
+* Filters: duplicates, SD if available in HD, UHD, regular expression
+* All bouquets of a provider in one bouquet
+* Bouquet with new channels
+* Service references no longer change if the playlist changes. They change once with this version: EPG and picons named after the service reference have to be created again
+* Parallel download of the picons
 
 ---
 
