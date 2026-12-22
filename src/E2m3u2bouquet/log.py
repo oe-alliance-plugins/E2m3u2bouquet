@@ -6,7 +6,7 @@
 # because the log unit looks enough like a file!
 import sys
 import threading
-from six.moves import cStringIO as StringIO
+from io import StringIO
 
 
 logfile = StringIO()

@@ -1,10 +1,7 @@
-from __future__ import absolute_import, print_function
-
 import errno
 import os
 import time
 
-import six
 import twisted.python.runtime
 from Components.config import ConfigClock, ConfigEnableDisable, ConfigSelection, ConfigSelectionNumber, ConfigSubsection, ConfigText, ConfigYesNo, config
 from Components.PluginComponent import plugins
@@ -136,7 +133,7 @@ def start_update(epgimport=None):
         providers_to_process = []
         epgimport_sourcefiles = []
 
-        for key, provider_config in six.iteritems(e2m3u2b_config.providers):
+        for key, provider_config in e2m3u2b_config.providers.items():
             if provider_config.enabled and not provider_config.name.startswith('Supplier Name'):
                 providers_to_process.append(provider_config)
                 epgimport_sourcefilename = os.path.join(e2m3u2bouquet.EPGIMPORTPATH, 'suls_iptv_{}.sources.xml'

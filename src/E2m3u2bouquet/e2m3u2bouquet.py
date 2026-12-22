@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-# encoding: utf-8
 
 """
 e2m3u2bouquet.e2m3u2bouquet -- Enigma2 IPTV m3u to bouquet parser
@@ -9,7 +8,6 @@ e2m3u2bouquet.e2m3u2bouquet -- Enigma2 IPTV m3u to bouquet parser
 @license:    GNU GENERAL PUBLIC LICENSE version 3
 @deffield    updated: Updated
 """
-from __future__ import print_function
 import time
 import sys
 import os
@@ -17,37 +15,27 @@ import errno
 import re
 import unicodedata
 import datetime
-import io
 import tempfile
 import hashlib
 import socket
 from PIL import Image
 from collections import OrderedDict
-try:
-	import xml.etree.cElementTree as ET
-except ImportError:
-	import xml.etree.ElementTree as ET
+import xml.etree.ElementTree as ET
 try:
 	from enigma import eDVBDB
 except ImportError:
 	eDVBDB = None
 from argparse import ArgumentParser
 from argparse import RawDescriptionHelpFormatter
-from six.moves import range
 from xml.sax.saxutils import escape, unescape
 #from Components.config import config
+from urllib.parse import urlparse, quote, parse_qs, quote_plus
 
-import six
 import requests
-
-if six.PY3:
-	from urllib.parse import urlparse, quote, parse_qs, quote_plus
-else:
-	from urlparse import urlparse, quote, parse_qs, quote_plus
 
 try:
 	from . import __version__
-except (ImportError, ValueError):  # started from the command line
+except ImportError:  # started from the command line
 	__version__ = 'command line'
 
 __all__ = []
@@ -84,13 +72,10 @@ class CLIError(Exception):
 	"""Generic exception to raise and log different fatal errors."""
 
 	def __init__(self, msg):
-		super(CLIError).__init__(type(self))
+		super().__init__(msg)
 		self.msg = "E: %s" % msg
 
 	def __str__(self):
-		return self.msg
-
-	def __unicode__(self):
 		return self.msg
 
 
@@ -144,8 +129,8 @@ def uninstaller():
 		# bouquets.tv
 		print('Removing IPTV bouquets from bouquets.tv...')
 		os.rename(os.path.join(ENIGMAPATH, 'bouquets.tv'), os.path.join(ENIGMAPATH, 'bouquets.tv.bak'))
-		tvfile = open(os.path.join(ENIGMAPATH, 'bouquets.tv'), 'w+')
-		bakfile = open(os.path.join(ENIGMAPATH, 'bouquets.tv.bak'))
+		tvfile = open(os.path.join(ENIGMAPATH, 'bouquets.tv'), 'w+', encoding='utf-8', errors='surrogateescape')
+		bakfile = open(os.path.join(ENIGMAPATH, 'bouquets.tv.bak'), encoding='utf-8', errors='surrogateescape')
 		for line in bakfile:
 			if '.suls_iptv_' not in line:
 				tvfile.write(line)
@@ -200,13 +185,8 @@ def get_safe_filename(filename, fallback=''):
 	"""Convert filename to safe filename
 	"""
 	name = filename.replace(" ", "_").replace("/", "_")
-	if isinstance(name, six.text_type):
-		name = name.encode('utf-8')
-	name = unicodedata.normalize('NFKD', six.text_type(name, 'utf_8', errors='ignore')).encode('ASCII', 'ignore')
-	name = re.sub(b'[^a-z0-9-_]', b'', name.lower())
-	if not name:
-		name = fallback
-	return six.ensure_str(name)
+	name = unicodedata.normalize('NFKD', name).encode('ASCII', 'ignore').decode()
+	return re.sub('[^a-z0-9-_]', '', name.lower()) or fallback
 
 
 class Status:
@@ -257,7 +237,7 @@ class Provider:
 			if not logo_url.startswith('http'):
 				logo_url = 'http://{}'.format(logo_url)
 			piconname = self._get_picon_name(channel)
-			picon_file_path = os.path.join(self.config.icon_path, six.ensure_str(piconname))
+			picon_file_path = os.path.join(self.config.icon_path, piconname)
 			# .None: marker of a failed download
 			existingpicon = any(os.path.isfile(picon_file_path + ext) for ext in ('.png', '.None', ''))
 
@@ -336,16 +316,8 @@ class Provider:
 	def _get_picon_name(self, channel):
 		"""Convert the service name to a Picon Service Name
 		"""
-		service_title = get_service_title(channel)
-		name = service_title
-
-		if isinstance(name, six.text_type):
-			name = name.encode('utf-8')
-		name = unicodedata.normalize('NFKD', six.text_type(name, 'utf_8', errors='ignore')).encode('ASCII', 'ignore')
-		name = re.sub(br'[\W]', b'', name.replace(b'&', b'and')
-					.replace(b'+', b'plus')
-					.replace(b'*', b'star')
-					.lower())
+		name = unicodedata.normalize('NFKD', get_service_title(channel)).encode('ASCII', 'ignore').decode()
+		name = re.sub(r'[\W]', '', name.replace('&', 'and').replace('+', 'plus').replace('*', 'star').lower())
 		if not name:
 			# use SRP instead of SNP if name can't be used
 			name = channel['serviceRef'].replace(':', '_').upper()
@@ -356,7 +328,7 @@ class Provider:
 		"""
 
 		if os.path.isfile(self._panel_bouquet_file):
-			with open(self._panel_bouquet_file, "r") as f:
+			with open(self._panel_bouquet_file, "r", encoding='utf-8', errors='ignore') as f:
 				for line in f:
 					if '#SERVICE' in line:
 						# get service ref values we need (dict value) and stream file (dict key)
@@ -392,7 +364,7 @@ class Provider:
 				service_dict['stream-type'] = str(self.config.streamtype_tv)
 		else:
 			service_dict['category_type'] = 'vod'
-			service_dict['group-title'] = u"VOD - {}".format(service_dict['group-title'])
+			service_dict['group-title'] = "VOD - {}".format(service_dict['group-title'])
 			service_dict['stream-type'] = '4097' if not self.config.streamtype_vod else str(self.config.streamtype_vod)
 
 	def _parse_map_bouquet_xml(self):
@@ -410,11 +382,7 @@ class Provider:
 					dictoption = {}
 
 					category = node.attrib.get('name')
-					if not isinstance(category, six.text_type):
-						category = six.ensure_text(category)
 					cat_title_override = node.attrib.get('nameOverride', '')
-					if not isinstance(cat_title_override, six.text_type):
-						cat_title_override = six.ensure_text(cat_title_override)
 					dictoption['nameOverride'] = cat_title_override
 					dictoption['enabled'] = node.attrib.get('enabled', True) == 'true'
 					category_order.append(category)
@@ -434,7 +402,7 @@ class Provider:
 				msg = 'Corrupt override.xml file'
 				print(msg)
 				if DEBUG:
-					raise msg
+					raise
 
 		return category_order
 
@@ -474,7 +442,7 @@ class Provider:
 						listchannels = []
 
 						# find channels that are to be moved to this category (categoryOverride)
-						for node in tree.findall(u'.//channel[@categoryOverride="{}"]'.format(cat)):
+						for node in tree.findall('.//channel[@categoryOverride="{}"]'.format(cat)):
 							node_name = node.attrib.get('name')
 							category = node.attrib.get('category')
 							channel_index = None
@@ -493,7 +461,7 @@ class Provider:
 						for x in self._dictchannels[cat]:
 							listchannels.append(x['stream-name'])
 
-						for node in tree.findall(u'.//channel[@category="{}"]'.format(cat)):
+						for node in tree.findall('.//channel[@category="{}"]'.format(cat)):
 							# Check for placeholders, give unique name, insert into sorted channels and dictchannels[cat]
 							node_name = node.attrib.get('name')
 
@@ -560,7 +528,7 @@ class Provider:
 				msg = 'Corrupt override.xml file'
 				print(msg)
 				if DEBUG:
-					raise msg
+					raise
 
 	def _get_mapping_file(self):
 		mapping_file = None
@@ -577,7 +545,7 @@ class Provider:
 		"""Add service to bouquet file
 		"""
 		if not channel['stream-name'].startswith('placeholder_'):
-			title = six.ensure_str(get_service_title(channel))
+			title = get_service_title(channel)
 			f.write("#SERVICE {}:{}:{}\n".format(channel['serviceRef'], quote(channel['stream-url']), title))
 			f.write("#DESCRIPTION {}\n".format(title))
 		else:
@@ -594,7 +562,7 @@ class Provider:
 		current_bouquet_indexes = self._get_current_bouquet_indexes()
 
 		if iptv_bouquets:
-			with open(os.path.join(ENIGMAPATH, 'bouquets.tv'), 'w') as f:
+			with open(os.path.join(ENIGMAPATH, 'bouquets.tv'), 'w', encoding='utf-8', errors='surrogateescape') as f:
 				f.write('#NAME Bouquets (TV)\n')
 				if self.config.bouquet_top:
 					for bouquet in iptv_bouquets:
@@ -612,7 +580,7 @@ class Provider:
 		"""
 		current_bouquets_indexes = []
 
-		with open(os.path.join(ENIGMAPATH, 'bouquets.tv'), 'r') as f:
+		with open(os.path.join(ENIGMAPATH, 'bouquets.tv'), 'r', encoding='utf-8', errors='surrogateescape') as f:
 			for line in f:
 				if line.startswith('#NAME'):
 					continue
@@ -638,8 +606,8 @@ class Provider:
 		if DEBUG:
 			print("Creating: {}".format(bouquet_filepath))
 
-		with open(bouquet_filepath, 'w+') as f:
-			f.write('#NAME {} - {}\n'.format(six.ensure_str(self.config.name), six.ensure_str(bouquet_name)))
+		with open(bouquet_filepath, 'w+', encoding='utf-8') as f:
+			f.write('#NAME {} - {}\n'.format(self.config.name, bouquet_name))
 
 			# write place holder channels (for channel numbering)
 			for i in range(100):
@@ -655,7 +623,7 @@ class Provider:
 					cat_title = get_category_title(cat, self._category_options)
 					# Insert group description placeholder in bouquet
 					f.write("#SERVICE 1:64:0:0:0:0:0:0:0:0:\n")
-					f.write("#DESCRIPTION {}\n".format(six.ensure_str(cat_title)))
+					f.write("#DESCRIPTION {}\n".format(cat_title))
 					for x in self._dictchannels[cat]:
 						if x.get('enabled') or x['stream-name'].startswith('placeholder_'):
 							self._save_bouquet_entry(f, x)
@@ -684,12 +652,12 @@ class Provider:
 		source_filename = os.path.join(EPGIMPORTPATH, 'suls_iptv_{}.sources.xml'
 									.format(get_safe_filename(source_name)))
 
-		with open(os.path.join(EPGIMPORTPATH, source_filename), "w+") as f:
+		with open(os.path.join(EPGIMPORTPATH, source_filename), "w+", encoding='utf-8') as f:
 			f.write('<sources>\n')
 			f.write('{}<sourcecat sourcecatname="IPTV Bouquet Maker - E2m3u2bouquet">\n'.format(indent))
 			f.write('{}<source type="gen_xmltv" nocheck="1" channels="{}">\n'
 					.format(2 * indent, channels_filename))
-			f.write('{}<description>{}</description>\n'.format(3 * indent, xml_escape(six.ensure_str(source_name))))
+			f.write('{}<description>{}</description>\n'.format(3 * indent, xml_escape(source_name)))
 			for source in sources:
 				f.write('{}<url><![CDATA[{}]]></url>\n'.format(3 * indent, source))
 			f.write('{}</source>\n'.format(2 * indent))
@@ -715,7 +683,7 @@ class Provider:
 				self.config.password = password_param[0]
 
 	def _update_status(self, message):
-		Status.message = '{}: {}'.format(six.ensure_str(self.config.name), message)
+		Status.message = '{}: {}'.format(self.config.name, message)
 
 	def _process_provider_update(self):
 		"""Download provider update file from url"""
@@ -737,7 +705,7 @@ class Provider:
 
 		if os.path.isfile(filename):
 			try:
-				with open(filename, 'r') as f:
+				with open(filename, 'r', encoding='utf-8') as f:
 					line = f.readline().strip()
 				if line:
 					provider_tmp = {
@@ -760,7 +728,7 @@ class Provider:
 		return updated
 
 	def _get_safe_provider_filename(self):
-		return six.ensure_str(get_safe_filename(self.config.name, 'provider{}'.format(self.config.num)))
+		return get_safe_filename(self.config.name, 'provider{}'.format(self.config.num))
 
 	def process_provider(self):
 		Status.is_running = True
@@ -882,13 +850,11 @@ class Provider:
 		service_pending = False  # between the #EXTINF line and the url
 
 		# skip a BOM and drop bytes that are not valid utf-8 instead of failing on them
-		with io.open(self._m3u_file, "r", encoding="utf-8-sig", errors="ignore") as f:
+		with open(self._m3u_file, "r", encoding="utf-8-sig", errors="ignore") as f:
 			for line in f:
-				line = six.ensure_str(line)
-
 				if line.startswith('#EXTGRP:'):  # group of the current service, group-title has priority
-					group = xml_unescape(six.ensure_text(line[8:].strip()))
-					if service_pending and group and service_dict['group-title'] in ('', u'None'):
+					group = xml_unescape(line[8:].strip())
+					if service_pending and group and service_dict['group-title'] in ('', 'None'):
 						service_dict['group-title'] = group
 						service_valid = True
 						valid_services_found = True
@@ -906,7 +872,7 @@ class Provider:
 					if line.find('tvg-') == -1 and line.find('group-') == -1:
 						# only used if an #EXTGRP line follows
 						name = line.rpartition('",')[2] if '",' in line else line.partition(',')[2]
-						service_dict['stream-name'] = xml_unescape(six.ensure_text(name.strip()))
+						service_dict['stream-name'] = xml_unescape(name.strip())
 						if DEBUG:
 							msg = "No extended playlist info found for this service'"
 							print(msg)
@@ -921,16 +887,16 @@ class Provider:
 
 					# loop through params and build dict
 					for i in range(0, len(channel) - 2, 2):
-						service_dict[channel[i].lower().strip(' =')] = xml_unescape(six.ensure_text(channel[i + 1]))
+						service_dict[channel[i].lower().strip(' =')] = xml_unescape(channel[i + 1])
 
 					# Get the stream name from end of line (after comma)
 					stream_name_pos = line.rfind('",')
 					if stream_name_pos != -1:
-						service_dict['stream-name'] = xml_unescape(six.ensure_text(line[stream_name_pos + 2:].strip()))
+						service_dict['stream-name'] = xml_unescape(line[stream_name_pos + 2:].strip())
 
 					# Set default name for any blank groups
 					if service_dict['group-title'] == '':
-						service_dict['group-title'] = u'None'
+						service_dict['group-title'] = 'None'
 					service_valid = True
 				elif ('http:' in line or 'https:' in line or 'rtmp:' in line or 'rtsp:' in line) and service_valid is True:
 					service_pending = False
@@ -1014,7 +980,7 @@ class Provider:
 
 		# Have a look at what we have
 		if DEBUG and TESTRUN:
-			datafile = open(os.path.join(CFGPATH, 'channels.debug'), "w+")
+			datafile = open(os.path.join(CFGPATH, 'channels.debug'), "w+", encoding='utf-8')
 			for cat in self._category_order:
 				if cat in self._dictchannels:
 					for line in self._dictchannels[cat]:
@@ -1023,7 +989,7 @@ class Provider:
 							if isinstance(value, bool):
 								linevals += str(value) + ":"
 							else:
-								linevals += six.ensure_str(value) + ":"
+								linevals += value + ":"
 						datafile.write("{}\n".format(linevals))
 			datafile.close()
 
@@ -1094,7 +1060,7 @@ class Provider:
 				msg = 'Corrupt override.xml file'
 				print(msg)
 				if DEBUG:
-					raise msg
+					raise
 
 	def save_map_xml(self):
 		"""Create mapping file"""
@@ -1103,7 +1069,7 @@ class Provider:
 		vod_category_output = False
 
 		if self._dictchannels:
-			with open(mappingfile, "w") as f:
+			with open(mappingfile, "w", encoding='utf-8') as f:
 				f.write('<!--\r\n')
 				f.write('{} E2m3u2bouquet Custom mapping file\r\n'.format(indent))
 				f.write('{} Rearrange bouquets or channels in the order you wish\r\n'.format(indent))
@@ -1196,8 +1162,8 @@ class Provider:
 							cat_title_override = self._category_options[cat].get('nameOverride', '')
 							f.write('{}<category name="{}" nameOverride="{}" enabled="{}" customCategory="{}"/>\r\n'
 									.format(2 * indent,
-											six.ensure_str(xml_escape(cat)),
-											six.ensure_str(xml_escape(cat_title_override)),
+											xml_escape(cat),
+											xml_escape(cat_title_override),
 											str(self._category_options[cat].get('enabled', True)).lower(),
 											str(self._category_options[cat].get('customCategory', False)).lower()
 											))
@@ -1211,7 +1177,7 @@ class Provider:
 							f.write('{}<category name="{}" nameOverride="{}" enabled="{}" />\r\n'
 									.format(2 * indent,
 											'VOD',
-											six.ensure_str(xml_escape(cat_title_override)),
+											xml_escape(cat_title_override),
 											str(cat_enabled).lower()
 											))
 							vod_category_output = True
@@ -1223,17 +1189,17 @@ class Provider:
 					if cat in self._dictchannels:
 						# Don't output any of the VOD channels
 						if self._category_options[cat].get('type', 'live') == 'live':
-							f.write('{}<!-- {} -->\r\n'.format(2 * indent, xml_safe_comment(xml_escape(six.ensure_str(cat)))))
+							f.write('{}<!-- {} -->\r\n'.format(2 * indent, xml_safe_comment(xml_escape(cat))))
 							for x in self._dictchannels[cat]:
 								if not x['stream-name'].startswith('placeholder_'):
 									f.write('{}<channel name="{}" nameOverride="{}" tvg-id="{}" enabled="{}" category="{}" categoryOverride="{}" serviceRef="{}" clearStreamUrl="{}" />\r\n'
 											.format(2 * indent,
-													six.ensure_str(xml_escape(x['stream-name'])),
-													six.ensure_str(xml_escape(x.get('nameOverride', ''))),
-													six.ensure_str(xml_escape(x['tvg-id'])),
+													xml_escape(x['stream-name']),
+													xml_escape(x.get('nameOverride', '')),
+													xml_escape(x['tvg-id']),
 													str(x['enabled']).lower(),
-													six.ensure_str(xml_escape(x['group-title'])),
-													six.ensure_str(xml_escape(x.get('categoryOverride', ''))),
+													xml_escape(x['group-title']),
+													xml_escape(x.get('categoryOverride', '')),
 													xml_escape(x['serviceRef']),
 													'false' if x['stream-url'] else 'true'
 													))
@@ -1242,7 +1208,7 @@ class Provider:
 										'{}<channel name="{}" category="{}" />\r\n'
 										.format(2 * indent,
 												'placeholder',
-												six.ensure_str(xml_escape(cat)),
+												xml_escape(cat),
 												))
 
 				f.write('{}</channels>\r\n'.format(indent))
@@ -1291,18 +1257,18 @@ class Provider:
 					print("Creating: {}".format(bouquet_filepath))
 
 				if cat not in vod_categories or self.config.multi_vod:
-					with open(bouquet_filepath, "w+") as f:
-						bouquet_name = '{} - {}'.format(six.ensure_str(self.config.name), six.ensure_text(six.ensure_str(cat_title)))
+					with open(bouquet_filepath, "w+", encoding='utf-8') as f:
+						bouquet_name = '{} - {}'.format(self.config.name, cat_title)
 						if self._category_options[cat].get('type', 'live') == 'live':
 							if cat in self._category_options and self._category_options[cat].get('nameOverride', False):
-								bouquet_name = six.ensure_text(self._category_options[cat]['nameOverride'])
+								bouquet_name = self._category_options[cat]['nameOverride']
 						else:
 							if 'VOD' in self._category_options and self._category_options['VOD'].get('nameOverride', False):
 								bouquet_name = '{} - {}'\
-									.format(six.ensure_text(self._category_options['VOD']['nameOverride']),
-											six.ensure_text(cat_title.replace('VOD - ', '')))
+									.format(self._category_options['VOD']['nameOverride'],
+											cat_title.replace('VOD - ', ''))
 						channel_num = 0
-						f.write("#NAME {}\n".format(six.ensure_str(bouquet_name)))
+						f.write("#NAME {}\n".format(bouquet_name))
 						if not channel_number_start_offset_output and not self.config.all_bouquet:
 							# write place holder services (for channel numbering)
 							for i in range(100):
@@ -1320,13 +1286,13 @@ class Provider:
 							channel_num += 1
 				elif not vod_category_output and not self.config.multi_vod:
 					# not multivod - output all the vod services in one file
-					with open(bouquet_filepath, "w+") as f:
-						bouquet_name = '{} - VOD'.format(six.ensure_text(self.config.name))
+					with open(bouquet_filepath, "w+", encoding='utf-8') as f:
+						bouquet_name = '{} - VOD'.format(self.config.name)
 						if 'VOD' in self._category_options and self._category_options['VOD'].get('nameOverride', False):
-							bouquet_name = six.ensure_text(self._category_options['VOD']['nameOverride'])
+							bouquet_name = self._category_options['VOD']['nameOverride']
 
 						channel_num = 0
-						f.write("#NAME {}\n".format(six.ensure_str(bouquet_name)))
+						f.write("#NAME {}\n".format(bouquet_name))
 						if not channel_number_start_offset_output and not self.config.all_bouquet:
 							# write place holder services (for channel numbering)
 							for i in range(100):
@@ -1338,7 +1304,7 @@ class Provider:
 							if vodcat in self._dictchannels:
 								# Insert group description placeholder in bouquet
 								f.write("#SERVICE 1:64:0:0:0:0:0:0:0:0:\n")
-								f.write("#DESCRIPTION {}\n". format(six.ensure_str(vodcat)))
+								f.write("#DESCRIPTION {}\n". format(vodcat))
 								for x in self._dictchannels[vodcat]:
 									self._save_bouquet_entry(f, x)
 									channel_num += 1
@@ -1374,14 +1340,14 @@ class Provider:
 		channels_filename = os.path.join(EPGIMPORTPATH, 'suls_iptv_{}_channels.xml'.format(self._get_safe_provider_filename()))
 
 		if self._dictchannels:
-			with open(channels_filename, "w+") as f:
+			with open(channels_filename, "w+", encoding='utf-8') as f:
 				f.write('<channels>\n')
 				for cat in self._category_order:
 					if cat in self._dictchannels and self._category_options.get(cat, {}).get('enabled', True):
 						if self._category_options[cat].get('type', 'live') == 'live':
 							cat_title = get_category_title(cat, self._category_options)
 
-							f.write('{}<!-- {} -->\n'.format(indent, xml_safe_comment(xml_escape(six.ensure_str(cat_title)))))
+							f.write('{}<!-- {} -->\n'.format(indent, xml_safe_comment(xml_escape(cat_title))))
 							for x in self._dictchannels[cat]:
 								if not x['stream-name'].startswith('placeholder_'):
 									tvg_id = x['tvg-id'] if x['tvg-id'] else get_service_title(x)
@@ -1392,8 +1358,8 @@ class Provider:
 										if pos != -1:
 											epg_service_ref = '1{}'.format(epg_service_ref[pos:])
 										f.write('{}<channel id="{}">{}:http%3a//example.m3u8</channel> <!-- {} -->\n'
-												.format(indent, xml_escape(six.ensure_str(tvg_id)), epg_service_ref,
-														xml_safe_comment(xml_escape(six.ensure_str(get_service_title(x))))))
+												.format(indent, xml_escape(tvg_id), epg_service_ref,
+														xml_safe_comment(xml_escape(get_service_title(x)))))
 				f.write('</channels>\n')
 
 			# create epg-importer sources file for providers feed
@@ -1411,7 +1377,7 @@ class Config:
 	def make_default_config(self, configfile):
 		print('Default configuration file created in {}\n'.format(os.path.join(CFGPATH, 'config.xml')))
 
-		f = open(configfile, 'w')
+		f = open(configfile, 'w', encoding='utf-8')
 		f.write("""<!--\r
 	E2m3u2bouquet supplier config file\r
 	Add as many suppliers as required and run the script with no parameters\r
@@ -1536,7 +1502,7 @@ class Config:
 		indent = "  "
 
 		if self.providers:
-			with open(config_file, 'w') as f:
+			with open(config_file, 'w', encoding='utf-8') as f:
 				f.write('<!--\r\n')
 				f.write('{}E2m3u2bouquet supplier config file\r\n'.format(indent))
 				f.write('{}Add as many suppliers as required\r\n'.format(indent))
@@ -1547,7 +1513,7 @@ class Config:
 				f.write('-->\r\n')
 				f.write('<config>\r\n')
 
-				for key, provider in six.iteritems(self.providers):
+				for key, provider in self.providers.items():
 					f.write('{}<supplier>\r\n'.format(indent))
 					f.write('{}<name>{}</name><!-- Supplier Name -->\r\n'.format(2 * indent, xml_escape(provider.name)))
 					f.write('{}<enabled>{}</enabled><!-- Enable or disable the supplier (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.enabled else '0'))
@@ -1703,14 +1669,14 @@ USAGE
 				e2m3u2b_config.read_config(os.path.join(CFGPATH, 'config.xml'))
 				providers_updated = False
 
-				for key, provider_config in six.iteritems(e2m3u2b_config.providers):
+				for key, provider_config in e2m3u2b_config.providers.items():
 					if provider_config.enabled:
 						if provider_config.name.startswith('Supplier Name'):
 							print("Please enter your details in the config file in - {}".format(os.path.join(CFGPATH, 'config.xml')))
 							sys.exit(2)
 						else:
 							print('\n********************************')
-							print('Config based setup - {}'.format(six.ensure_str(provider_config.name)))
+							print('Config based setup - {}'.format(provider_config.name))
 							print('********************************\n')
 							provider = Provider(provider_config)
 

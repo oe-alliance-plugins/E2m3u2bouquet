@@ -1,8 +1,5 @@
-from __future__ import absolute_import, print_function
-
 import os
 
-import six
 from Components.ActionMap import ActionMap
 from Components.Button import Button
 from Components.config import ConfigEnableDisable, ConfigPassword, ConfigSelection, ConfigText, ConfigYesNo, getConfigListEntry
@@ -127,7 +124,7 @@ class E2m3u2b_Providers(Screen):
     def refresh(self):
         self.drawList = []
 
-        for key, provider in six.iteritems(self.e2m3u2b_config.providers):
+        for key, provider in self.e2m3u2b_config.providers.items():
             self.drawList.append(self.buildListEntry(provider))
         self['list'].setList(self.drawList)
 
