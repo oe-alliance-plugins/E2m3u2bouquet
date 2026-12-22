@@ -254,6 +254,16 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
         self.provider_epg_offset.value = self.provider.epg_offset
         self.provider_xtream_api = ConfigYesNo(default=False)
         self.provider_xtream_api.value = self.provider.xtream_api
+        self.provider_bouquet_folder = ConfigYesNo(default=False)
+        self.provider_bouquet_folder.value = self.provider.bouquet_folder
+        self.provider_new_bouquet = ConfigYesNo(default=False)
+        self.provider_new_bouquet.value = self.provider.new_bouquet
+        self.provider_remove_duplicates = ConfigYesNo(default=False)
+        self.provider_remove_duplicates.value = self.provider.remove_duplicates
+        self.provider_quality_filter = ConfigSelection(default='', choices=[('', _('off')), ('no_sd', _('no SD if available in HD')), ('no_uhd', _('no UHD'))])
+        self.provider_quality_filter.value = self.provider.quality_filter
+        self.provider_exclude_regex = ConfigText(default='', fixed_size=False, visible_width=20)
+        self.provider_exclude_regex.value = self.provider.exclude_regex
         self.create_setup()
         self['pleasewait'].hide()
         self['actions'].setEnabled(True)
@@ -278,6 +288,8 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
                 self.list.append(getConfigListEntry(_("IPTV bouquet position"), self.provider_bouquet_pos, _('Select where to place IPTV bouquets ')))
                 self.list.append(getConfigListEntry(_('Create all channels bouquet:'), self.provider_all_bouquet, _('Create a bouquet containing all channels')))
                 self.list.append(getConfigListEntry(_('Use Xtream API:'), self.provider_xtream_api, _('Faster with large playlists of Xtream Codes servers (address with get.php). Live channels and movies only, series need the playlist. If it fails the playlist is used')))
+                self.list.append(getConfigListEntry(_('Bouquets in one folder:'), self.provider_bouquet_folder, _('Put all bouquets of this provider into one bouquet')))
+                self.list.append(getConfigListEntry(_('Bouquet with new channels:'), self.provider_new_bouquet, _('Create a bouquet with the channels the provider has added in the last 7 days')))
                 if self.provider_settings_level.value == 'expert':
                     self.list.append(getConfigListEntry(_('All IPTV type:'), self.provider_iptv_types, _('Normally should be left disabled. Setting to enabled may allow recording on some boxes. If you playback issues (e.g. stuttering on channels) set back to disabled')))
                     self.list.append(getConfigListEntry(_('TV Stream Type:'), self.provider_streamtype_tv, _('Stream type for TV services')))
@@ -285,6 +297,9 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
                     self.list.append(getConfigListEntry(_("Override service refs"), self.provider_sref_override, _('Should be left disabled unless you need to use the override.xml to override service refs (e.g. for DVB to IPTV EPG mapping)')))
                     self.list.append(getConfigListEntry(_("Check providers bouquet"), self.provider_bouquet_download, _('Enable this option to check and use providers custom service refs')))
                     self.list.append(getConfigListEntry(_('EPG time offset:'), self.provider_epg_offset, _('Hours to add to the times of the EPG if all programmes are shown too early or too late')))
+                    self.list.append(getConfigListEntry(_('Remove duplicate channels:'), self.provider_remove_duplicates, _('Keep only the first of several channels with the same name in a bouquet')))
+                    self.list.append(getConfigListEntry(_('Quality filter:'), self.provider_quality_filter, _('Remove SD channels if the same bouquet contains them in HD or UHD, or remove all UHD channels')))
+                    self.list.append(getConfigListEntry(_('Remove channels (regex):'), self.provider_exclude_regex, _('Live channels are removed if their name matches this regular expression, e.g. ^###|PPV')))
 
         self['config'].list = self.list
         self['config'].setList(self.list)
@@ -329,6 +344,11 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
         self.provider.bouquet_download = self.provider_bouquet_download.value
         self.provider.epg_offset = self.provider_epg_offset.value
         self.provider.xtream_api = self.provider_xtream_api.value
+        self.provider.bouquet_folder = self.provider_bouquet_folder.value
+        self.provider.new_bouquet = self.provider_new_bouquet.value
+        self.provider.remove_duplicates = self.provider_remove_duplicates.value
+        self.provider.quality_filter = self.provider_quality_filter.value
+        self.provider.exclude_regex = self.provider_exclude_regex.value
 
         # disable provider if no m3u url
         if not self.provider_m3u_url.value:

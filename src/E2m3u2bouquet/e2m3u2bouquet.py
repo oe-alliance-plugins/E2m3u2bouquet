@@ -12,6 +12,7 @@ import time
 import sys
 import os
 import errno
+import json
 import re
 import unicodedata
 import datetime
@@ -70,6 +71,14 @@ myheaders = {
 DOWNLOAD_TIMEOUT = (10, 120)
 PICON_TIMEOUT = (5, 15)
 PICON_THREADS = 8
+
+# days a channel stays in the bouquet with the new channels, days a missing channel is remembered
+NEW_CHANNEL_DAYS = 7
+KNOWN_CHANNEL_DAYS = 30
+
+QUALITY_UHD = re.compile(r'\b(?:UHD|4K|8K|2160p?)\b', re.IGNORECASE)
+QUALITY_HD = re.compile(r'\b(?:F?HD|1080[pi]?|720p?)\b', re.IGNORECASE)
+QUALITY_ANY = re.compile(r'\b(?:UHD|4K|8K|2160p?|F?HD|1080[pi]?|720p?|SD|576[pi]?|HEVC|H\.?26[45]|HDR(?:10)?|RAW)\b', re.IGNORECASE)
 
 
 class CLIError(Exception):
@@ -259,6 +268,11 @@ class ProviderConfig:
 		self.bouquet_top = False
 		self.epg_offset = 0
 		self.xtream_api = False
+		self.bouquet_folder = False
+		self.new_bouquet = False
+		self.remove_duplicates = False
+		self.quality_filter = ''
+		self.exclude_regex = ''
 		self.last_provider_update = 0
 
 
@@ -746,9 +760,16 @@ class Provider:
 			f.write('{}</sourcecat>\n'.format(indent))
 			f.write('</sources>\n')
 
-	def _get_category_id(self, cat):
-		"""Generate 32 bit category id to help make service refs unique"""
-		return hashlib.md5(self.config.name.encode('utf-8') + cat.encode('utf-8')).hexdigest()[:8]
+	def _get_service_ids(self, channel, used_keys):
+		"""Service, transport stream and network id of a channel. They depend on the names only, so EPG, picons
+		and timers still match if the provider adds, removes or moves channels
+		"""
+		key = '\n'.join((self.config.name, channel['group-title'], channel['stream-name']))
+		used_keys[key] = used_keys.get(key, 0) + 1
+		if used_keys[key] > 1:  # the same name again
+			key = '{}\n{}'.format(key, used_keys[key])
+		digest = hashlib.md5(key.encode('utf-8')).hexdigest()
+		return ':'.join('{:X}'.format(int(digest[i:i + 4], 16) or 1) for i in (0, 4, 8))
 
 	def _has_m3u_file(self):
 		return self._m3u_file is not None
@@ -824,6 +845,9 @@ class Provider:
 		if (self.config.username is None) or (self.config.password is None):
 			self._extract_user_details_from_url()
 
+		self.config.username = self.config.username or ''
+		self.config.password = self.config.password or ''
+
 		# Replace USERNAME & PASSWORD placeholders in urls
 		self.config.m3u_url = self.config.m3u_url.replace('USERNAME', quote_plus(self.config.username)).replace('PASSWORD', quote_plus(self.config.password))
 		if self.config.epg_url:
@@ -860,6 +884,7 @@ class Provider:
 
 		self.prepare_config()
 		self.load_channels()
+		self.filter_channels()
 
 		if self._dictchannels:
 			self.parse_data()
@@ -1130,6 +1155,49 @@ class Provider:
 			if self._m3u_is_temp and os.path.isfile(self._m3u_file):
 				os.remove(self._m3u_file)
 
+	@staticmethod
+	def _get_quality(name):
+		"""Return the name without the quality and the quality: 1 SD, 2 HD, 3 UHD"""
+		quality = 3 if QUALITY_UHD.search(name) else 2 if QUALITY_HD.search(name) else 1
+		return ''.join(x for x in QUALITY_ANY.sub(' ', name).lower() if x.isalnum() or x in '+&'), quality
+
+	def filter_channels(self):
+		"""Remove the live channels the user does not want"""
+		exclude = None
+		if self.config.exclude_regex:
+			try:
+				exclude = re.compile(self.config.exclude_regex, re.IGNORECASE)
+			except re.error as e:
+				print('[e2m3u2b] invalid channel filter: ', e)
+		if not (exclude or self.config.quality_filter or self.config.remove_duplicates):
+			return
+
+		removed = 0
+		for cat in list(self._dictchannels):
+			channels = self._dictchannels[cat]
+			if not channels or channels[0].get('category_type') == 'vod':
+				continue
+			kept = channels
+			if exclude:
+				kept = [x for x in kept if not exclude.search(x['stream-name'])]
+			if self.config.quality_filter == 'no_uhd':
+				kept = [x for x in kept if self._get_quality(x['stream-name'])[1] < 3]
+			elif self.config.quality_filter == 'no_sd':
+				qualities = [self._get_quality(x['stream-name']) for x in kept]
+				better = set(name for name, quality in qualities if quality > 1)
+				kept = [x for x, (name, quality) in zip(kept, qualities) if quality > 1 or name not in better]
+			if self.config.remove_duplicates:
+				first = {}
+				for x in kept:
+					first.setdefault(x['stream-name'].lower(), x)
+				kept = list(first.values())
+			removed += len(channels) - len(kept)
+			if kept:
+				self._dictchannels[cat] = kept
+			else:
+				del self._dictchannels[cat]
+		print('[e2m3u2b] channels removed by the filters: ', removed)
+
 	def parse_data(self):
 		# sort categories by custom order (if exists)
 		sorted_categories = self._parse_map_bouquet_xml()
@@ -1144,13 +1212,12 @@ class Provider:
 
 		# Add Service references
 
+		used_keys = {}
 		for cat in self._category_order:
-			num = 1
 			if cat in self._dictchannels:
 				for x in self._dictchannels[cat]:
-					cat_id = self._get_category_id(cat)
-					service_ref = "{:x}:{}:{}:0".format(num, cat_id[:4], cat_id[4:])
 					if not x['stream-name'].startswith('placeholder_'):
+						service_ids = self._get_service_ids(x, used_keys)
 						if self._panel_bouquet and not x.get('serviceRefOverride'):
 							# check if we have the panels custom service ref
 							pos = x['stream-url'].rfind('/')
@@ -1163,8 +1230,7 @@ class Provider:
 									continue
 						if not x.get('serviceRefOverride'):
 							# if service ref is not overridden in xml update
-							x['serviceRef'] = "{}:0:1:{}:0:0:0".format(x['stream-type'], service_ref)
-						num += 1
+							x['serviceRef'] = "{}:0:1:{}:0:0:0:0".format(x['stream-type'], service_ids)
 					else:
 						x['serviceRef'] = PLACEHOLDER_SERVICE
 
@@ -1445,6 +1511,57 @@ class Provider:
 				f.write('{}</channels>\r\n'.format(indent))
 				f.write('</mapping>')
 
+	def _create_folder_bouquet(self, iptv_bouquets):
+		"""Create a bouquet that contains the other bouquets of the provider"""
+		provider_filename = self._get_safe_provider_filename()
+		with open(os.path.join(ENIGMAPATH, 'userbouquet.suls_iptv_{}_.tv'.format(provider_filename)), 'w', encoding='utf-8') as f:
+			f.write('#NAME {}\n'.format(self.config.name))
+			f.writelines(iptv_bouquets)
+		return [self._get_bouquet_index_name('', provider_filename)]
+
+	def _create_new_channels_bouquet(self):
+		"""Create a bouquet with the live channels the provider has added in the last days"""
+		provider_filename = self._get_safe_provider_filename()
+		known_file = os.path.join(CFGPATH, '{}-known-channels.json'.format(provider_filename))
+		known = None
+		try:
+			with open(known_file, encoding='utf-8') as f:
+				known = json.load(f)
+		except (OSError, ValueError):
+			pass
+		if not isinstance(known, dict):
+			known = None
+
+		now = int(time.time())
+		channels = {}  # name: first and last time the channel was in the playlist
+		new = []
+		for cat in self._category_order:
+			options = self._category_options[cat]
+			if options.get('type', 'live') != 'live':
+				continue
+			for x in self._dictchannels.get(cat, []):
+				if x['stream-name'].startswith('placeholder_'):
+					continue
+				key = '{}\n{}'.format(x['group-title'], x['stream-name'])
+				# nothing is new if the bouquet is created for the first time
+				first = known.get(key, [now])[0] if known is not None else 0
+				channels[key] = [first, now]
+				if first > now - NEW_CHANNEL_DAYS * 86400 and x['enabled'] and options.get('enabled', True):
+					new.append(x)
+		for key, times in (known or {}).items():
+			if key not in channels and times[1] > now - KNOWN_CHANNEL_DAYS * 86400:
+				channels[key] = times
+		with open(known_file, 'w', encoding='utf-8') as f:
+			json.dump(channels, f, ensure_ascii=False)
+
+		if not new:
+			return []
+		with open(os.path.join(ENIGMAPATH, 'userbouquet.suls_iptv_{}_-new-.tv'.format(provider_filename)), 'w', encoding='utf-8') as f:
+			f.write('#NAME {} - New channels\n'.format(self.config.name))
+			for x in new:
+				self._save_bouquet_entry(f, x)
+		return [self._get_bouquet_index_name('-new-', provider_filename)]
+
 	def create_bouquets(self):
 		"""Create the Enigma2 bouquets
 		"""
@@ -1466,6 +1583,7 @@ class Provider:
 		channel_number_start_offset_output = False
 
 		cat_num = 0
+		cat_filenames = set()
 		for cat in self._category_order:
 			if self._category_options[cat].get('type', 'live') == 'live':
 				cat_enabled = self._category_options.get(cat, {}).get('enabled', True)
@@ -1477,6 +1595,9 @@ class Provider:
 				# create file
 				# keep "Sport" and "Sport+" apart, provider names stay as they are (override file names depend on them)
 				cat_filename = get_safe_filename(cat_title.replace('&', 'and').replace('+', '_plus'), 'cat{}'.format(cat_num))
+				if cat_filename in cat_filenames:  # names that only differ in letters a file name can't have
+					cat_filename = '{}_{}'.format(cat_filename, cat_num)
+				cat_filenames.add(cat_filename)
 				provider_filename = self._get_safe_provider_filename()
 
 				if cat in vod_categories and not self.config.multi_vod:
@@ -1551,6 +1672,11 @@ class Provider:
 					if cat in vod_categories and not self.config.multi_vod:
 						vod_bouquet_entry_output = True
 			cat_num += 1
+
+		if self.config.new_bouquet:
+			iptv_bouquet_list.extend(self._create_new_channels_bouquet())
+		if self.config.bouquet_folder and iptv_bouquet_list:
+			iptv_bouquet_list = self._create_folder_bouquet(iptv_bouquet_list)
 
 		# write the bouquets.tv indexes
 		self._save_bouquet_index_entries(iptv_bouquet_list)
@@ -1714,6 +1840,16 @@ class Config:
 							provider.epg_offset = to_int(child.text)
 						if child.tag == 'xtreamapi':
 							provider.xtream_api = child.text == '1'
+						if child.tag == 'bouquetfolder':
+							provider.bouquet_folder = child.text == '1'
+						if child.tag == 'newbouquet':
+							provider.new_bouquet = child.text == '1'
+						if child.tag == 'removeduplicates':
+							provider.remove_duplicates = child.text == '1'
+						if child.tag == 'qualityfilter':
+							provider.quality_filter = '' if child.text is None else child.text.strip()
+						if child.tag == 'excluderegex':
+							provider.exclude_regex = '' if child.text is None else child.text.strip()
 						if child.tag == 'lastproviderupdate':
 							provider.last_provider_update = 0 if child.text is None else child.text.strip()
 						provider.num = provider_num
@@ -1772,6 +1908,11 @@ class Config:
 					f.write('{}<bouquettop>{}</bouquettop><!-- Place IPTV bouquets at top (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.bouquet_top else '0'))
 					f.write('{}<epgoffset>{}</epgoffset><!-- Hours to add to the times of the EPG (e.g. -1 or 2) -->\r\n'.format(2 * indent, provider.epg_offset))
 					f.write('{}<xtreamapi>{}</xtreamapi><!-- Read the channels from the Xtream API instead of the m3u file (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.xtream_api else '0'))
+					f.write('{}<bouquetfolder>{}</bouquetfolder><!-- Put all bouquets of the supplier into one bouquet (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.bouquet_folder else '0'))
+					f.write('{}<newbouquet>{}</newbouquet><!-- Create a bouquet with the new channels (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.new_bouquet else '0'))
+					f.write('{}<removeduplicates>{}</removeduplicates><!-- Remove channels with the same name in a bouquet (0 or 1) -->\r\n'.format(2 * indent, '1' if provider.remove_duplicates else '0'))
+					f.write('{}<qualityfilter><![CDATA[{}]]></qualityfilter><!-- no_sd = no SD channel if the bouquet has it in HD, no_uhd = no UHD channels -->\r\n'.format(2 * indent, provider.quality_filter))
+					f.write('{}<excluderegex><![CDATA[{}]]></excluderegex><!-- (Optional) Remove live channels whose name matches this regular expression -->\r\n'.format(2 * indent, provider.exclude_regex))
 					f.write('{}<lastproviderupdate>{}</lastproviderupdate><!-- Internal use -->\r\n'.format(2 * indent, provider.last_provider_update))
 					f.write('{}</supplier>\r\n'.format(indent))
 				f.write('</config>\r\n')
