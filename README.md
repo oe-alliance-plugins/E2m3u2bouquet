@@ -16,7 +16,8 @@ Creates Enigma2 bouquets, picons and the EPG import sources from the m3u playlis
 - **Providers:** several m3u playlists (web address or file) or Xtream Codes accounts, each with its own settings, set up on the receiver or in `config.xml`
 - **Bouquets:** one per group, one with all channels, VOD in one bouquet or split
 - **Customising:** select and sort the bouquets with the remote control, filters for channels, names and groups can be changed in an override file
-- **EPG:** creates the sources for the EPG-Importer plugin and can start the import
+- **EPG:** creates the sources for the EPG-Importer plugin and can start the import, uses the EPG of satellite channels with the same name
+- **TV archive:** plays past programmes of Xtream Codes servers (catch-up)
 - **Picons:** downloads the logos of the playlist
 - **Update:** by hand, at the start of the receiver or on a schedule
 
@@ -163,6 +164,20 @@ of entered using the remote
 * Bouquet with new channels
 * Service references no longer change if the playlist changes. They change once with this version: EPG and picons named after the service reference have to be created again
 * Parallel download of the picons
+
+##### v0.11.0
+* Bouquets are kept if most channels are suddenly missing from the playlist or the download is incomplete
+* bouquets.tv is replaced in one step, the previous file is kept as bouquets.tv.bak
+* Deleting or renaming a provider also removes or renames its bouquets and EPG sources
+* Fix an update of "Sky" removing the bouquets of "Sky 2"
+* EPG and picon of the satellite channel with the same name
+* Find the EPG of channels without a valid id by name
+* Assign the EPG of a channel by hand
+* Remove country and quality from the names, replace text in the names
+* Warning before an account of an Xtream Codes server ends
+* Enter a provider with the browser of a computer or phone (needs python3-twisted-web)
+* Bouquet with keywords for the channels of all providers
+* TV archive (catch-up) of Xtream Codes servers
 
 ---
 

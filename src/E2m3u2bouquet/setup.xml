@@ -8,6 +8,10 @@
 		</if>
 		<item level="0" text="Automatic bouquet update (when box starts)" description="Update bouquets at startup">config.plugins.e2m3u2b.autobouquetupdateatboot</item>
 		<item level="0" text="Attempt Epg Import" description="Automatically run Epg Import after bouquet update">config.plugins.e2m3u2b.do_epgimport</item>
+		<item level="0" text="Warn before an account ends (days)" description="Show a message after an update if an account of an Xtream Codes server ends within this time">config.plugins.e2m3u2b.expirywarning</item>
+		<item level="0" text="Bouquet with keywords" description="Create a bouquet with the matching channels of all providers in this order, separated by commas, e.g. =Das Erste, =ZDF, Sky Sport*, News. * is any part of a word, = only the channel with this name">config.plugins.e2m3u2b.favkeywords</item>
+		<item level="0" text="Name of the bouquet with keywords" description="Name of the bouquet with the matching channels of all providers" conditional="config.plugins.e2m3u2b.favkeywords.value">config.plugins.e2m3u2b.favname</item>
+		<item level="0" text="Show the TV archive in the menus" description="Show the TV archive (catch-up) of Xtream Codes servers in the extensions menu and in the menu of the channel list">config.plugins.e2m3u2b.archive</item>
 		<item level="0" text="Show in extensions" description="Show in extensions menu">config.plugins.e2m3u2b.extensions</item>
 		<item level="0" text="Show in main menu" description="Show in main menu">config.plugins.e2m3u2b.mainmenu</item>
 		<item level="0" text="Debug mode" description="Enable debug mode. Do not enable unless requested">config.plugins.e2m3u2b.debug</item>

@@ -88,6 +88,9 @@ PROVIDER_CONFIG_FILES = ('-sort-override.xml', '-sort-current.xml', '-known-chan
 # hours the list with the channels of the EPG is used before it is loaded again
 EPG_CHANNELS_HOURS = 20
 
+FAVOURITES_BOUQUET = 'userbouquet.suls_iptv_.favourites.tv'  # no provider name contains a dot
+
+
 class CLIError(Exception):
 	"""Generic exception to raise and log different fatal errors."""
 
@@ -313,6 +316,25 @@ def get_local_path(url):
 	if url.startswith('file://'):
 		return unquote(url[7:])
 	return url if url.startswith('/') else None
+
+
+def get_stream_account(url):
+	"""Return server, login and number of the channel if this is a live stream of an Xtream Codes server, else None"""
+	parsed = urlparse(url.partition('#')[0])
+	parts = [part for part in parsed.path.split('/') if part]
+	if parsed.scheme not in ('http', 'https') or len(parts) < 3:
+		return None
+	username, password, stream = parts[-3:]
+	prefix = parts[:-3]
+	if any(part in ('movie', 'series', 'timeshift') for part in prefix):
+		return None
+	if prefix and prefix[-1] == 'live':
+		prefix.pop()
+	stream_id = stream.partition('.')[0]
+	if not stream_id.isdigit():
+		return None
+	return {'server': '/'.join(['{}://{}'.format(parsed.scheme, parsed.netloc)] + prefix),
+			'username': unquote(username), 'password': unquote(password), 'stream_id': stream_id}
 
 
 def open_playlist(path):
@@ -1114,6 +1136,21 @@ class Provider:
 			except Exception as e:  # the message of the exception contains the login
 				print('[e2m3u2b] Xtream API error: ', type(e).__name__)
 		return None
+
+	def get_expiry_warning(self, days):
+		"""Return the time the account ends if this is within the days and was not reported today, else None"""
+		if not self._get_xtream_account():
+			return None
+		expires = to_int((self.get_account_info() or {}).get('exp_date'))
+		if not expires or expires - time.time() > days * 86400:
+			return None
+		state = read_json(self._get_state_file(), {})
+		today = time.strftime('%Y-%m-%d', time.localtime(time.time()))
+		if state.get('expiry_reported') == today:
+			return None
+		state['expiry_reported'] = today
+		write_file(self._get_state_file(), json.dumps(state))
+		return expires
 
 	def load_xtream_channels(self):
 		"""Read live channels and movies from the Xtream API, False if this is not possible"""
@@ -2077,6 +2114,68 @@ class Provider:
 			# create epg-importer sources file for additional feeds
 			for group in self._xmltv_sources_list:
 				self._create_epgimport_source([self._xmltv_sources_list[group]], group)
+
+
+def _get_keyword_pattern(keyword):
+	"""Regular expression of a keyword, * is any part of a word"""
+	return re.compile(r'(?<!\w){}(?!\w)'.format(re.escape(' '.join(keyword.split())).replace(r'\*', r'\w*')), re.IGNORECASE)
+
+
+def create_favourites_bouquet(keywords, name):
+	"""Create a bouquet with the live channels of all providers that match the keywords, in the order of the keywords.
+	"=ZDF" is only the channel with this name in any quality
+	"""
+	path = os.path.join(ENIGMAPATH, FAVOURITES_BOUQUET)
+	index = read_bouquet_index()
+	entries = []
+	keywords = [x.strip() for x in keywords.split(',') if x.strip(' =*')]
+	if keywords:
+		channels = OrderedDict()
+		names = get_provider_names()
+		for provider_name in names:
+			# files of the live bouquets, also inside of a bouquet with all bouquets of a provider
+			start = 'userbouquet.suls_iptv_{}_'.format(provider_name)
+			files = []
+			for line in index:
+				if is_provider_bouquet(line, provider_name, names):
+					fname = line.split('"')[1]
+					if fname == start + '.tv':
+						with open(os.path.join(ENIGMAPATH, fname), encoding='utf-8') as f:
+							files.extend(x.split('"')[1] for x in f if 'FROM BOUQUET' in x)
+					else:
+						files.append(fname)
+			for fname in files:
+				if fname[len(start):].startswith(('VOD', 'vod_-_')) or not os.path.isfile(os.path.join(ENIGMAPATH, fname)):
+					continue
+				with open(os.path.join(ENIGMAPATH, fname), encoding='utf-8') as f:
+					for line in f:
+						fields = line.rstrip('\n').split(':', 11)
+						if line.startswith('#SERVICE') and len(fields) == 12 and fields[10]:
+							channels.setdefault(':'.join(fields[:11]), fields[11])
+		channels = [(service, title, epgmatch.get_key(epgmatch.split_country(title)[1])) for service, title in channels.items()]
+		used = set()
+		for keyword in keywords:
+			if keyword.startswith('='):
+				key = epgmatch.get_key(keyword[1:])
+				found = [x for x in channels if x[2] == key]
+			else:
+				pattern = _get_keyword_pattern(keyword)
+				found = [x for x in channels if pattern.search(x[1])]
+			for service, title, _key in found:
+				if service not in used:
+					used.add(service)
+					entries.append('{}:{}\n#DESCRIPTION {}\n'.format(service, title, title))
+	if entries:
+		write_file(path, '#NAME {}\n{}'.format(name or 'IPTV favourites', ''.join(entries)))
+		if not any(FAVOURITES_BOUQUET in line for line in index):
+			if index and not index[-1].endswith('\n'):
+				index[-1] += '\n'
+			write_bouquet_index(index + ['#SERVICE 1:7:1:0:0:0:0:0:0:0:FROM BOUQUET "{}" ORDER BY bouquet\n'.format(FAVOURITES_BOUQUET)])
+	else:
+		write_bouquet_index([line for line in index if FAVOURITES_BOUQUET not in line])
+		if os.path.isfile(path):
+			os.remove(path)
+	return len(entries)
 
 
 class Config:

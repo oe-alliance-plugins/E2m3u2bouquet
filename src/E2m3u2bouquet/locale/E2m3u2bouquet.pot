@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: E2m3u2bouquet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-22 22:48+0100\n"
+"POT-Creation-Date: 2026-12-22 23:12+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -32,13 +32,29 @@ msgstr ""
 msgid "Address of the playlist or the path of a file on the receiver, also packed (gz, xz, zip). Press the blue key to select a file. USERNAME & PASSWORD will be replaced by values below"
 msgstr ""
 
+msgid "All"
+msgstr ""
+
 msgid "All IPTV type:"
 msgstr ""
 
 msgid "All on/off"
 msgstr ""
 
+msgid "Assign"
+msgstr ""
+
+#, python-brace-format
+msgid "Assign the EPG - {}"
+msgstr ""
+
+msgid "Assign the EPG of the channels"
+msgstr ""
+
 msgid "Attempt Epg Import"
+msgstr ""
+
+msgid "Automatic"
 msgstr ""
 
 msgid "Automatic bouquet update (schedule)"
@@ -53,6 +69,9 @@ msgstr ""
 msgid "Automatically run Epg Import after bouquet update"
 msgstr ""
 
+msgid "Bouquet with keywords"
+msgstr ""
+
 msgid "Bouquet with new channels:"
 msgstr ""
 
@@ -63,6 +82,9 @@ msgid "Bouquets in one folder:"
 msgstr ""
 
 msgid "Cancel"
+msgstr ""
+
+msgid "Channels with the same name as a satellite, cable or terrestrial channel in your bouquets use its EPG and picon. Such channels are not part of the EPG import"
 msgstr ""
 
 msgid "Check providers bouquet"
@@ -87,6 +109,12 @@ msgstr ""
 msgid "Connections:"
 msgstr ""
 
+msgid "Countries for the EPG:"
+msgstr ""
+
+msgid "Countries of your satellite channels, e.g. DE, AT. Leave it empty to use the ones of the language of the receiver"
+msgstr ""
+
 msgid "Create Bouquets"
 msgstr ""
 
@@ -94,6 +122,9 @@ msgid "Create a bouquet containing all channels"
 msgstr ""
 
 msgid "Create a bouquet with the channels the provider has added in the last 7 days"
+msgstr ""
+
+msgid "Create a bouquet with the matching channels of all providers in this order, separated by commas, e.g. =Das Erste, =ZDF, Sky Sport*, News. * is any part of a word, = only the channel with this name"
 msgstr ""
 
 msgid "Create all channels bouquet:"
@@ -121,7 +152,13 @@ msgstr ""
 msgid "EPG Import: Importing {} {} events"
 msgstr ""
 
+msgid "EPG and picon of satellite channels:"
+msgstr ""
+
 msgid "EPG time offset:"
+msgstr ""
+
+msgid "Empty fields of an existing provider are not changed."
 msgstr ""
 
 msgid "Enable debug mode. Do not enable unless requested"
@@ -143,6 +180,9 @@ msgstr ""
 msgid "Enabled:"
 msgstr ""
 
+msgid "Enter a provider with the browser"
+msgstr ""
+
 msgid "Exit"
 msgstr ""
 
@@ -153,6 +193,12 @@ msgid "Faster with large playlists of Xtream Codes servers (address with get.php
 msgstr ""
 
 msgid "File"
+msgstr ""
+
+msgid "Find the EPG by name:"
+msgstr ""
+
+msgid "Find the EPG of channels whose id is missing or wrong by their name. The start of the EPG file is downloaded for this"
 msgstr ""
 
 msgid "Hours to add to the times of the EPG if all programmes are shown too early or too late"
@@ -167,6 +213,9 @@ msgstr ""
 msgid "IPTV Bouquet Maker Configure"
 msgstr ""
 
+msgid "IPTV TV archive"
+msgstr ""
+
 msgid "IPTV bouquet position"
 msgstr ""
 
@@ -177,6 +226,12 @@ msgid "If set will replace PASSWORD placeholder in urls"
 msgstr ""
 
 msgid "If set will replace USERNAME placeholder in urls"
+msgstr ""
+
+msgid "Invalid address. It has to start with http:// or https://."
+msgstr ""
+
+msgid "Invalid characters."
 msgstr ""
 
 msgid "Keep only the first of several channels with the same name in a bouquet"
@@ -198,7 +253,16 @@ msgstr ""
 msgid "Move the bouquet with up/down and left/right, OK to finish"
 msgstr ""
 
+msgid "Name of the bouquet with keywords"
+msgstr ""
+
+msgid "Name of the bouquet with the matching channels of all providers"
+msgstr ""
+
 msgid "Name:"
+msgstr ""
+
+msgid "New provider"
 msgstr ""
 
 msgid "No account information. It is only available for playlists of Xtream Codes servers."
@@ -207,19 +271,49 @@ msgstr ""
 msgid "No bouquets found. Check the address of the playlist."
 msgstr ""
 
+msgid "No channels found. Please update this provider first."
+msgstr ""
+
 msgid "No providers please add one (use green button) or create config.xml file"
+msgstr ""
+
+msgid "No satellite channel, EPG of the playlist"
 msgstr ""
 
 msgid "Normally should be left disabled. Setting to enabled may allow recording on some boxes. If you playback issues (e.g. stuttering on channels) set back to disabled"
 msgstr ""
 
+#, python-brace-format
+msgid ""
+"Open this address in the browser of a computer or phone in your home network:\n"
+"\n"
+"http://{}:{}\n"
+"\n"
+"PIN: {}"
+msgstr ""
+
 msgid "Override service refs"
+msgstr ""
+
+msgid "PIN shown on the TV"
 msgstr ""
 
 msgid "Password:"
 msgstr ""
 
+msgid "Play"
+msgstr ""
+
+msgid "Please enter a name."
+msgstr ""
+
+msgid "Please enter the address of the playlist."
+msgstr ""
+
 msgid "Please wait..."
+msgstr ""
+
+msgid "Provider"
 msgstr ""
 
 #, python-brace-format
@@ -241,6 +335,9 @@ msgstr ""
 msgid "Really close without saving settings?"
 msgstr ""
 
+msgid "Regular expression=>new text, several separated by ;; e.g. ^VIP =>;;Fernsehen=>TV"
+msgstr ""
+
 msgid "Remove SD channels if the same bouquet contains them in HD or UHD, or remove all UHD channels"
 msgstr ""
 
@@ -248,6 +345,12 @@ msgid "Remove channels (regex):"
 msgstr ""
 
 msgid "Remove duplicate channels:"
+msgstr ""
+
+msgid "Remove from the names:"
+msgstr ""
+
+msgid "Replace in names (regex):"
 msgstr ""
 
 msgid "Reset Bouquets"
@@ -260,6 +363,15 @@ msgid "Save"
 msgstr ""
 
 msgid "Schedule type"
+msgstr ""
+
+msgid "Search"
+msgstr ""
+
+msgid "Search for a channel or bouquet"
+msgstr ""
+
+msgid "Search for a satellite channel or EPG"
 msgstr ""
 
 msgid "Select"
@@ -287,10 +399,16 @@ msgstr ""
 msgid "Setup mode:"
 msgstr ""
 
+msgid "Shorten the names of the channels: \"DE: RTL HD\" becomes \"RTL HD\", \"DE: RTL\" or \"RTL\". The quality stays if a bouquet has a channel in several qualities"
+msgstr ""
+
 msgid "Should be left disabled unless you need to use the override.xml to override service refs (e.g. for DVB to IPTV EPG mapping)"
 msgstr ""
 
 msgid "Show Log"
+msgstr ""
+
+msgid "Show a message after an update if an account of an Xtream Codes server ends within this time"
 msgstr ""
 
 msgid "Show in extensions"
@@ -300,6 +418,12 @@ msgid "Show in extensions menu"
 msgstr ""
 
 msgid "Show in main menu"
+msgstr ""
+
+msgid "Show the TV archive (catch-up) of Xtream Codes servers in the extensions menu and in the menu of the channel list"
+msgstr ""
+
+msgid "Show the TV archive in the menus"
 msgstr ""
 
 msgid "Starting..."
@@ -320,10 +444,43 @@ msgstr ""
 msgid "TV Stream Type:"
 msgstr ""
 
+#, python-brace-format
+msgid "TV archive - {}"
+msgstr ""
+
+msgid "TV archive of the current IPTV channel"
+msgstr ""
+
+msgid "TV archive of the selected IPTV channel"
+msgstr ""
+
+msgid "The TV archive is only available for live channels of Xtream Codes servers."
+msgstr ""
+
+#, python-brace-format
+msgid "The account of {} ends on {}"
+msgstr ""
+
+#, python-brace-format
+msgid "The account of {} has ended on {}"
+msgstr ""
+
+msgid "The package python3-twisted-web is missing."
+msgstr ""
+
 msgid "The selection is used at the next update of the bouquets."
 msgstr ""
 
+msgid "There is already a provider with this name."
+msgstr ""
+
+msgid "There is no TV archive for this channel."
+msgstr ""
+
 msgid "This provider is disabled."
+msgstr ""
+
+msgid "This provider no longer exists."
 msgstr ""
 
 msgid ""
@@ -334,13 +491,28 @@ msgstr ""
 msgid "Time to start update"
 msgstr ""
 
+msgid "Too many wrong PINs. Open the screen on the TV again."
+msgstr ""
+
+msgid "Unable to read the TV archive from the server."
+msgstr ""
+
+msgid "Unable to save the selection."
+msgstr ""
+
 msgid "Unable to save the selection. Is the override file damaged?"
+msgstr ""
+
+msgid "Unable to start the web server."
 msgstr ""
 
 msgid "Update"
 msgstr ""
 
 msgid "Update bouquets at startup"
+msgstr ""
+
+msgid "Update even if most channels are missing"
 msgstr ""
 
 msgid "Update interval (hours)"
@@ -372,7 +544,22 @@ msgstr ""
 msgid "VOD Stream Type:"
 msgstr ""
 
+msgid "Warn before an account ends (days)"
+msgstr ""
+
+msgid "Without EPG"
+msgstr ""
+
+msgid "Wrong PIN"
+msgstr ""
+
 msgid "bottom"
+msgstr ""
+
+msgid "country"
+msgstr ""
+
+msgid "country and quality"
 msgstr ""
 
 msgid "expert"
@@ -390,6 +577,12 @@ msgstr ""
 msgid "off"
 msgstr ""
 
+msgid "quality"
+msgstr ""
+
+msgid "satellite"
+msgstr ""
+
 msgid "simple"
 msgstr ""
 
@@ -397,5 +590,13 @@ msgid "top"
 msgstr ""
 
 #, python-brace-format
+msgid "{} has been saved."
+msgstr ""
+
+#, python-brace-format
 msgid "{} of {} bouquets enabled"
+msgstr ""
+
+#, python-brace-format
+msgid "{} of {} channels, * = assigned by hand"
 msgstr ""

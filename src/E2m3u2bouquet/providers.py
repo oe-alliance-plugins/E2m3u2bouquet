@@ -146,6 +146,7 @@ class E2m3u2b_Providers(Screen):
                 (_('Assign the EPG of the channels'), self.key_channels),
                 (_('Update even if most channels are missing'), self.key_force_update),
             ]
+        choices.append((_('Enter a provider with the browser'), self.key_web))
         self.session.openWithCallback(self.menu_callback, ChoiceBox, title=provider.name if provider else _('Providers'), list=choices)
 
     def menu_callback(self, choice=None):
@@ -175,6 +176,15 @@ class E2m3u2b_Providers(Screen):
     def key_channels(self):
         from .channels import E2m3u2b_Channels
         self.session.openWithCallback(self.groups_callback, E2m3u2b_Channels, self.get_selected())
+
+    def key_web(self):
+        try:
+            from .webinput import E2m3u2b_WebInput
+        except ImportError as e:
+            print('[e2m3u2b] no web server: ', e, file=log)
+            self.session.open(MessageBox, _('The package python3-twisted-web is missing.'), MessageBox.TYPE_ERROR, timeout=10)
+            return
+        self.session.openWithCallback(self.refresh, E2m3u2b_WebInput, self.e2m3u2b_config)
 
     def key_account(self):
         provider = self.get_selected()

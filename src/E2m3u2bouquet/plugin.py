@@ -10,6 +10,7 @@ from Components.PluginComponent import plugins
 from enigma import eEPGCache, eTimer
 from Plugins.Plugin import PluginDescriptor
 from Screens.MessageBox import MessageBox
+from Tools.Notifications import AddPopup
 from twisted.internet import threads
 
 from . import _, log
@@ -25,6 +26,7 @@ except ImportError:
 autoStartTimer = None
 _session = None
 providers_list = {}
+expiring = []  # accounts that end soon: name and time
 
 # Set default configuration
 config.plugins.e2m3u2b = ConfigSubsection()
@@ -38,6 +40,10 @@ config.plugins.e2m3u2b.last_update = ConfigText()
 config.plugins.e2m3u2b.extensions = ConfigYesNo(default=False)
 config.plugins.e2m3u2b.mainmenu = ConfigYesNo(default=False)
 config.plugins.e2m3u2b.do_epgimport = ConfigYesNo(default=True)
+config.plugins.e2m3u2b.expirywarning = ConfigSelection(default='7', choices=[('0', _('off')), ('3', '3'), ('7', '7'), ('14', '14'), ('30', '30')])
+config.plugins.e2m3u2b.favkeywords = ConfigText(default='', fixed_size=False, visible_width=40)
+config.plugins.e2m3u2b.favname = ConfigText(default='IPTV favourites', fixed_size=False, visible_width=40)
+config.plugins.e2m3u2b.archive = ConfigYesNo(default=False)
 
 
 from . import e2m3u2bouquet  # noqa: E402 - needs the config entries above
@@ -161,6 +167,13 @@ def start_update_callback(result, epgimport_sourcefiles, start_time, epgimport=N
     e2m3u2bouquet.Status.message = msg
     print('[e2m3u2b] {}'.format(msg), file=log)
 
+    if expiring:
+        now = time.time()
+        text = '\n'.join((_('The account of {} ends on {}') if expires > now else _('The account of {} has ended on {}')).format(name, time.strftime('%d.%m.%Y', time.localtime(expires)))
+                         for name, expires in expiring)
+        del expiring[:]
+        AddPopup(text, MessageBox.TYPE_WARNING, 30, 'e2m3u2b_expiry')
+
     # Attempt automatic epg import is option enabled and epgimport plugin detected
     if EPGImport and config.plugins.e2m3u2b.do_epgimport.value is True:
         if epgimport is None:
@@ -201,6 +214,19 @@ def process_providers(providers_to_process, e2m3u2b_config, accept_short_playlis
             if config.plugins.e2m3u2b.debug.value:
                 traceback.print_exc()
         print('[e2m3u2b] Finished backend script {}'.format(provider.config.name), file=log)
+
+        try:
+            days = int(config.plugins.e2m3u2b.expirywarning.value)
+            expires = provider.get_expiry_warning(days) if days else None
+            if expires:
+                expiring.append((provider.config.name, expires))
+        except Exception as e:
+            print('[e2m3u2b] unable to check the end of the account: ', type(e).__name__, file=log)
+
+    try:
+        e2m3u2bouquet.create_favourites_bouquet(config.plugins.e2m3u2b.favkeywords.value, config.plugins.e2m3u2b.favname.value)
+    except Exception as e:
+        print('[e2m3u2b] unable to create the bouquet of the keywords: {}: {}'.format(type(e).__name__, e), file=log)
 
     if providers_updated:
         e2m3u2b_config.write_config()
@@ -356,12 +382,37 @@ def update_main_menu(cfg_el):
         print('[e2m3u2b] Failed to update main menu: ', e, file=log)
 
 
+def update_archive_menu(cfg_el):
+    for descriptor in (extDescriptorArchive, extDescriptorArchiveChannel):
+        try:
+            if cfg_el.value:
+                plugins.addPlugin(descriptor)
+            else:
+                plugins.removePlugin(descriptor)
+        except Exception as e:
+            print('[e2m3u2b] Failed to update the TV archive menu: ', e, file=log)
+
+
+def has_archive(service):
+    """Show the entry in the menu of the channel list only for suitable channels"""
+    return e2m3u2bouquet.get_stream_account(service.getPath()) is not None
+
+
+def archive(session, **kwargs):
+    from .archive import open_archive
+    open_archive(session, **kwargs)
+
+
 plugin_name = 'IPTV Bouquet Maker'
 plugin_description = _("IPTV for Enigma2 - E2m3u2bouquet plugin")
 print('[e2m3u2b] add notifier')
 extDescriptor = PluginDescriptor(name=plugin_name, description=plugin_description, where=PluginDescriptor.WHERE_EXTENSIONSMENU, fnc=extensions_menu)
 extDescriptorQuick = PluginDescriptor(name=plugin_name, description=plugin_description, where=PluginDescriptor.WHERE_EXTENSIONSMENU, fnc=quick_import_menu)
 extDescriptorQuickMain = PluginDescriptor(name=plugin_name, description=plugin_description, where=PluginDescriptor.WHERE_MENU, fnc=menuHook)
+extDescriptorArchive = PluginDescriptor(name=_('IPTV TV archive'), description=_('TV archive of the current IPTV channel'), where=PluginDescriptor.WHERE_EXTENSIONSMENU, fnc=archive)
+extDescriptorArchiveChannel = PluginDescriptor(name=_('IPTV TV archive'), description=_('TV archive of the selected IPTV channel'), where=PluginDescriptor.WHERE_CHANNEL_CONTEXT_MENU, fnc=archive)
+extDescriptorArchiveChannel.serviceFilter = has_archive
+config.plugins.e2m3u2b.archive.addNotifier(update_archive_menu, initial_call=False)
 config.plugins.e2m3u2b.extensions.addNotifier(update_extensions_menu, initial_call=False)
 config.plugins.e2m3u2b.mainmenu.addNotifier(update_main_menu, initial_call=False)
 
@@ -398,4 +449,6 @@ def Plugins(**kwargs):
         result.append(extDescriptorQuick)
     if config.plugins.e2m3u2b.mainmenu.value:
         result.append(extDescriptorQuickMain)
+    if config.plugins.e2m3u2b.archive.value:
+        result.extend((extDescriptorArchive, extDescriptorArchiveChannel))
     return result
