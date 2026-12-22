@@ -235,7 +235,7 @@ class E2m3u2b_Update(Screen):
             </screen>
             """
 
-    def __init__(self, session, epgimport):
+    def __init__(self, session, epgimport, provider_name=None):
         self.session = session
         Screen.__init__(self, session)
         Screen.setTitle(self, "IPTV Bouquet Maker - Create Bouquets")
@@ -265,6 +265,7 @@ class E2m3u2b_Update(Screen):
             self.update_status_timer.callback.append(self.update_status)
 
         self.epgimport = epgimport
+        self.provider_name = provider_name
         self.onLayoutFinish.append(self.populate)
 
     def populate(self):
@@ -308,7 +309,7 @@ class E2m3u2b_Update(Screen):
 
     def start_update(self):
         self.update_status_timer.start(2000)
-        E2m3u2b_Plugin.start_update(self.epgimport)
+        E2m3u2b_Plugin.start_update(self.epgimport, self.provider_name)
 
     def update_status(self):
         self['about'].setText(e2m3u2bouquet.Status.message)

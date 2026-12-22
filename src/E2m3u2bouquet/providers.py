@@ -1,4 +1,6 @@
+from copy import copy
 import os
+import time
 
 from Components.ActionMap import ActionMap
 from Components.Button import Button
@@ -8,15 +10,24 @@ from Components.FileList import FileList
 from Components.Label import Label
 from Components.Sources.List import List
 from enigma import eTimer
+from Screens.ChoiceBox import ChoiceBox
 from Screens.MessageBox import MessageBox
 from Screens.Screen import Screen
 from Tools.Directories import SCOPE_ACTIVE_SKIN, SCOPE_CURRENT_SKIN, resolveFilename
 from Tools.LoadPixmap import LoadPixmap
+from twisted.internet import threads
 
 from . import _, e2m3u2bouquet, log
 
 ENIGMAPATH = '/etc/enigma2/'
 CFGPATH = os.path.join(ENIGMAPATH, 'e2m3u2bouquet/')
+
+
+def load_icon(name):
+    try:
+        return LoadPixmap(cached=True, path=resolveFilename(SCOPE_ACTIVE_SKIN, 'icons/{}.png'.format(name)))
+    except Exception:
+        return LoadPixmap(cached=True, path=resolveFilename(SCOPE_CURRENT_SKIN, 'skin_default/icons/{}.png'.format(name)))
 
 
 class E2m3u2b_Providers(Screen):
@@ -26,6 +37,10 @@ class E2m3u2b_Providers(Screen):
             <widget name="key_green" position="140,0" size="140,40" valign="center" halign="center" zPosition="4"  foregroundColor="white" font="Regular;20" transparent="1" shadowColor="background" shadowOffset="-2,-2" />
             <ePixmap pixmap="skin_default/buttons/red.png" position="0,0" size="140,40" transparent="1" alphatest="on" />
             <ePixmap pixmap="skin_default/buttons/green.png" position="140,0" size="140,40" transparent="1" alphatest="on" />
+            <ePixmap pixmap="skin_default/buttons/yellow.png" position="280,0" size="140,40" transparent="1" alphatest="on" />
+            <widget name="key_yellow" position="280,0" size="140,40" valign="center" halign="center" zPosition="4"  foregroundColor="white" font="Regular;20" transparent="1" shadowColor="background" shadowOffset="-2,-2" />
+            <ePixmap pixmap="skin_default/buttons/blue.png" position="420,0" size="140,40" transparent="1" alphatest="on" />
+            <widget name="key_blue" position="420,0" size="140,40" valign="center" halign="center" zPosition="4"  foregroundColor="white" font="Regular;20" transparent="1" shadowColor="background" shadowOffset="-2,-2" />
             <widget source="list" render="Listbox" position="10,50" size="580,430" scrollbarMode="showOnDemand">
                 <convert type="TemplatedMultiContent">
                     {"template": [
@@ -49,6 +64,8 @@ class E2m3u2b_Providers(Screen):
         self.setTitle(_("IPTV Bouquet Maker - Providers"))
         self.skinName = ['E2m3u2b_Providers', 'AutoBouquetsMaker_HideSections']
 
+        self.closed = False
+        self.onClose.append(self.on_close)
         self.drawList = []
         self["list"] = List(self.drawList)
 
@@ -64,10 +81,15 @@ class E2m3u2b_Providers(Screen):
                                         'cancel': self.keyCancel,
                                         'red': self.keyCancel,
                                         'green': self.key_add,
-                                        'menu': self.keyCancel
+                                        'yellow': self.key_update,
+                                        'blue': self.key_groups,
+                                        'info': self.key_account,
+                                        'menu': self.key_menu
                                     }, -2)
         self["key_red"] = Button(_("Cancel"))
         self["key_green"] = Button(_("Add"))
+        self["key_yellow"] = Button(_("Update"))
+        self["key_blue"] = Button(_("Bouquets"))
 
         self["pleasewait"] = Label()
         self['no_providers'] = Label()
@@ -104,23 +126,70 @@ class E2m3u2b_Providers(Screen):
         self.e2m3u2b_config.providers[provider.name] = provider
         self.session.openWithCallback(self.provider_add_callback, E2m3u2b_Providers_Config, self.e2m3u2b_config, provider)
 
+    def get_selected(self):
+        current = self['list'].getCurrent()
+        return self.e2m3u2b_config.providers.get(current[1]) if current else None
+
     def openSelected(self):
-        provider_name = self['list'].getCurrent()[1]
-        self.session.openWithCallback(self.provider_config_callback, E2m3u2b_Providers_Config, self.e2m3u2b_config, self.e2m3u2b_config.providers[provider_name])
+        provider = self.get_selected()
+        if provider:
+            self.session.openWithCallback(self.provider_config_callback, E2m3u2b_Providers_Config, self.e2m3u2b_config, provider)
+
+    def key_menu(self):
+        if self.get_selected():
+            self.session.openWithCallback(self.menu_callback, ChoiceBox, title=self.get_selected().name, list=[
+                (_('Update only this provider'), self.key_update),
+                (_('Select and sort bouquets'), self.key_groups),
+                (_('Account information'), self.key_account),
+            ])
+
+    def menu_callback(self, choice=None):
+        if choice:
+            choice[1]()
+
+    def key_update(self):
+        provider = self.get_selected()
+        if provider and provider.enabled:
+            from .menu import E2m3u2b_Update
+            self.session.open(E2m3u2b_Update, None, provider.name)
+        elif provider:
+            self.session.open(MessageBox, _('This provider is disabled.'), MessageBox.TYPE_INFO, timeout=5)
+
+    def key_groups(self):
+        provider = self.get_selected()
+        if provider:
+            self.session.openWithCallback(self.groups_callback, E2m3u2b_Groups, provider)
+
+    def groups_callback(self, changed=False):
+        if changed:
+            self.session.open(MessageBox, _('The selection is used at the next update of the bouquets.'), MessageBox.TYPE_INFO, timeout=5)
+
+    def key_account(self):
+        provider = self.get_selected()
+        if provider:
+            self.account_name = provider.name
+            d = threads.deferToThread(e2m3u2bouquet.Provider(copy(provider)).get_account_info)
+            d.addCallbacks(self.show_account, lambda failure: self.show_account(None))
+
+    def show_account(self, info):
+        if self.closed:
+            return
+        if not info:
+            text = _('No account information. It is only available for playlists of Xtream Codes servers.')
+        else:
+            expires = e2m3u2bouquet.to_int(info.get('exp_date'))
+            text = '{}\n\n{} {}\n{} {}\n{} {} / {}'.format(
+                self.account_name,
+                _('Status:'), info.get('status') or '-',
+                _('Expires:'), time.strftime('%d.%m.%Y', time.localtime(expires)) if expires else _('never'),
+                _('Connections:'), info.get('active_cons') or 0, info.get('max_connections') or '-')
+        self.session.open(MessageBox, text, MessageBox.TYPE_INFO)
+
+    def on_close(self):
+        self.closed = True
 
     def buildListEntry(self, provider):
-        if provider.enabled:
-            try:
-                pixmap = LoadPixmap(cached=True, path=resolveFilename(SCOPE_ACTIVE_SKIN, 'icons/lock_on.png'))
-            except Exception:
-                pixmap = LoadPixmap(cached=True, path=resolveFilename(SCOPE_CURRENT_SKIN, 'skin_default/icons/lock_on.png'))
-        else:
-            try:
-                pixmap = LoadPixmap(cached=True, path=resolveFilename(SCOPE_ACTIVE_SKIN, 'icons/lock_off.png'))
-            except Exception:
-                pixmap = LoadPixmap(cached=True, path=resolveFilename(SCOPE_CURRENT_SKIN, 'skin_default/icons/lock_off.png'))
-
-        return (pixmap, str(provider.name), '')
+        return (load_icon('lock_on' if provider.enabled else 'lock_off'), str(provider.name), '')
 
     def refresh(self):
         self.drawList = []
@@ -400,6 +469,154 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
         self.e2m3u2b_config.providers.pop(self.provider.name, None)
         self.e2m3u2b_config.write_config()
         self.close()
+
+
+class E2m3u2b_Groups(Screen):
+    skin = """
+    <screen position="center,center" size="600,500">
+    <ePixmap pixmap="skin_default/buttons/red.png" position="0,0" size="140,40" transparent="1" alphatest="on" />
+    <ePixmap pixmap="skin_default/buttons/green.png" position="140,0" size="140,40" transparent="1" alphatest="on" />
+    <ePixmap pixmap="skin_default/buttons/yellow.png" position="280,0" size="140,40" transparent="1" alphatest="on" />
+    <ePixmap pixmap="skin_default/buttons/blue.png" position="420,0" size="140,40" transparent="1" alphatest="on" />
+    <widget name="key_red" position="0,0" size="140,40" valign="center" halign="center" zPosition="4" foregroundColor="white" font="Regular;20" transparent="1" shadowColor="background" shadowOffset="-2,-2" />
+    <widget name="key_green" position="140,0" size="140,40" valign="center" halign="center" zPosition="4" foregroundColor="white" font="Regular;20" transparent="1" shadowColor="background" shadowOffset="-2,-2" />
+    <widget name="key_yellow" position="280,0" size="140,40" valign="center" halign="center" zPosition="4" foregroundColor="white" font="Regular;20" transparent="1" shadowColor="background" shadowOffset="-2,-2" />
+    <widget name="key_blue" position="420,0" size="140,40" valign="center" halign="center" zPosition="4" foregroundColor="white" font="Regular;20" transparent="1" shadowColor="background" shadowOffset="-2,-2" />
+    <widget source="list" render="Listbox" position="10,50" size="580,390" scrollbarMode="showOnDemand">
+        <convert type="TemplatedMultiContent">
+            {"template": [
+                MultiContentEntryPixmapAlphaTest(pos = (10, 0), size = (32, 32), png = 0),
+                MultiContentEntryText(pos = (47, 0), size = (520, 30), font=0, flags = RT_HALIGN_LEFT|RT_VALIGN_TOP, text = 1),
+                ],
+                "fonts": [gFont("Regular",22)],
+                "itemHeight": 30
+            }
+        </convert>
+    </widget>
+    <widget name="status" position="10,450" size="580,40" font="Regular;18" halign="center" valign="center" />
+    </screen>"""
+
+    def __init__(self, session, provider_config):
+        Screen.__init__(self, session)
+        self.setTitle(_('Select bouquets - {}').format(provider_config.name))
+        # a copy, the urls get the login
+        self.provider = e2m3u2bouquet.Provider(copy(provider_config))
+        self.groups = []
+        self.moving = False
+        self.changed = False
+        self.closed = False
+        self.icons = (load_icon('lock_off'), load_icon('lock_on'))
+
+        self['list'] = List([])
+        self['status'] = Label(_('Please wait...'))
+        self['key_red'] = Button(_('Cancel'))
+        self['key_green'] = Button(_('Save'))
+        self['key_yellow'] = Button(_('All on/off'))
+        self['key_blue'] = Button(_('Move'))
+        self['actions'] = ActionMap(['OkCancelActions', 'ColorActions'], {'cancel': self.key_cancel, 'red': self.key_cancel}, -2)
+        self['edit_actions'] = ActionMap(['OkCancelActions', 'ColorActions'],
+                                         {
+                                             'ok': self.key_ok,
+                                             'green': self.key_save,
+                                             'yellow': self.key_all,
+                                             'blue': self.key_move,
+                                         }, -2)
+        self['edit_actions'].setEnabled(False)
+        self['move_actions'] = ActionMap(['DirectionActions'],
+                                         {
+                                             'up': lambda: self.move(-1),
+                                             'upRepeated': lambda: self.move(-1),
+                                             'down': lambda: self.move(1),
+                                             'downRepeated': lambda: self.move(1),
+                                             'left': lambda: self.move(-10),
+                                             'leftRepeated': lambda: self.move(-10),
+                                             'right': lambda: self.move(10),
+                                             'rightRepeated': lambda: self.move(10),
+                                         }, -3)
+        self['move_actions'].setEnabled(False)
+        self.onClose.append(self.on_close)
+        self.onFirstExecBegin.append(self.load)
+
+    def on_close(self):
+        self.closed = True
+
+    def load(self):
+        d = threads.deferToThread(self.provider.load_groups)
+        d.addCallbacks(self.loaded, self.load_failed)
+
+    def load_failed(self, failure):
+        print('[e2m3u2b] bouquet selection error: ', failure.type.__name__, file=log)
+        self.loaded([])
+
+    def loaded(self, groups):
+        if self.closed:
+            return
+        self.groups = groups
+        if groups:
+            self['edit_actions'].setEnabled(True)
+            self.refresh()
+        else:
+            self['status'].setText(_('No bouquets found. Check the address of the playlist.'))
+
+    def refresh(self, index=0):
+        self['list'].setList([(self.icons[group['enabled']], ('>> ' if self.moving and num == index else '') + group['title']) for num, group in enumerate(self.groups)])
+        self['list'].setIndex(index)
+        if self.moving:
+            self['status'].setText(_('Move the bouquet with up/down and left/right, OK to finish'))
+        else:
+            self['status'].setText(_('{} of {} bouquets enabled').format(sum(group['enabled'] for group in self.groups), len(self.groups)))
+
+    def key_ok(self):
+        if self.moving:
+            self.key_move()
+            return
+        index = self['list'].getIndex()
+        self.groups[index]['enabled'] = not self.groups[index]['enabled']
+        self.changed = True
+        self.refresh(index)
+
+    def key_all(self):
+        enabled = not all(group['enabled'] for group in self.groups)
+        for group in self.groups:
+            group['enabled'] = enabled
+        self.changed = True
+        self.refresh(self['list'].getIndex())
+
+    def key_move(self):
+        self.moving = not self.moving
+        self['move_actions'].setEnabled(self.moving)
+        self.refresh(self['list'].getIndex())
+
+    def move(self, step):
+        index = self['list'].getIndex()
+        new_index = max(0, min(len(self.groups) - 1, index + step))
+        # the VOD bouquets always stay together
+        first, last = min(index, new_index), max(index, new_index)
+        if first != last and len(set(group['vod'] for group in self.groups[first:last + 1])) == 1:
+            self.groups.insert(new_index, self.groups.pop(index))
+            self.changed = True
+            self.refresh(new_index)
+
+    def key_save(self):
+        try:
+            self.provider.save_groups(self.groups)
+        except Exception as e:
+            print('[e2m3u2b] unable to save the bouquets: ', e, file=log)
+            self.session.open(MessageBox, _('Unable to save the selection. Is the override file damaged?'), MessageBox.TYPE_ERROR, timeout=10)
+            return
+        self.close(self.changed)
+
+    def key_cancel(self):
+        if self.moving:
+            self.key_move()
+        elif self.changed:
+            self.session.openWithCallback(self.cancel_confirmed, MessageBox, _('Really close without saving settings?'))
+        else:
+            self.close(False)
+
+    def cancel_confirmed(self, result):
+        if result:
+            self.close(False)
 
 
 class E2m3u2b_File(Screen):

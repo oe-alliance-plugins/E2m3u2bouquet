@@ -457,6 +457,7 @@ class Provider:
 					cat_title_override = node.attrib.get('nameOverride', '')
 					dictoption['nameOverride'] = cat_title_override
 					dictoption['enabled'] = node.attrib.get('enabled', True) == 'true'
+					dictoption['override'] = True
 					category_order.append(category)
 
 					# If this category is marked as custom and doesn't exist in self._dictchannels then add
@@ -506,6 +507,8 @@ class Provider:
 
 			try:
 				tree = ET.ElementTree(file=mapping_file)
+				if tree.find('.//channel') is None:  # only bouquets, e.g. from the selection screen
+					return
 				i = 0
 				for cat in self._dictchannels:
 					if self._category_options[cat].get('type', 'live') == 'live':
@@ -804,7 +807,7 @@ class Provider:
 					f.write(r.content)
 		except Exception as e:
 			print('[e2m3u2b] process_provider_update error. Type:', type(e).__name__)
-			print('[e2m3u2b] process_provider_update error: ', e)
+			print('[e2m3u2b] process_provider_update error')
 
 		if os.path.isfile(filename):
 			try:
@@ -880,8 +883,6 @@ class Provider:
 			self.parse_m3u()
 
 	def process_provider(self):
-		Status.is_running = True
-
 		self.prepare_config()
 		self.load_channels()
 		self.filter_channels()
@@ -904,8 +905,6 @@ class Provider:
 			self.create_epgimporter_config()
 			self._update_status('EPG-Importer config created...')
 			print(Status.message)
-
-		Status.is_running = False
 
 	def provider_update(self):
 		if self.config.provider_update_url and self.config.username and self.config.password:
@@ -1161,6 +1160,78 @@ class Provider:
 		quality = 3 if QUALITY_UHD.search(name) else 2 if QUALITY_HD.search(name) else 1
 		return ''.join(x for x in QUALITY_ANY.sub(' ', name).lower() if x.isalnum() or x in '+&'), quality
 
+	def load_groups(self):
+		"""Return the bouquets of the playlist in the order of the override file"""
+		self.prepare_config()
+		account = self._get_xtream_account() if self.config.xtream_api else None
+		if account:
+			try:
+				for action, is_vod in (('live', False), ('vod', True)):
+					for category in self._xtream_list(account, 'get_{}_categories'.format(action)):
+						title = str(category.get('category_name') or 'None').strip()
+						title = 'VOD - {}'.format(title) if is_vod else title
+						self._dictchannels[title] = [{'category_type': 'vod' if is_vod else 'live'}]
+			except Exception as e:  # the message of the exception contains the login
+				print('[e2m3u2b] Xtream API error, the m3u file is used: ', type(e).__name__)
+				self._dictchannels.clear()
+		if not self._dictchannels:
+			self.download_m3u()
+			if self._has_m3u_file():
+				self.parse_m3u()
+		if not self._dictchannels:
+			return []
+
+		self._sort_categories()
+		self._move_vod_categories()
+		vod_enabled = self._category_options.get('VOD', {}).get('enabled', True)
+		groups = []
+		for cat in self._category_order:
+			if cat in self._dictchannels:
+				options = self._category_options[cat]
+				is_vod = options.get('type', 'live') == 'vod'
+				groups.append({'name': cat, 'title': get_category_title(cat, self._category_options), 'vod': is_vod,
+							'enabled': options.get('enabled', True) and (vod_enabled or not is_vod)})
+		return groups
+
+	def save_groups(self, groups):
+		"""Write order and state of the bouquets to the override file, everything else in it is kept"""
+		mapping_file = self._get_mapping_file()
+		if mapping_file:
+			root = ET.parse(mapping_file, ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))).getroot()
+		else:
+			make_config_folder()
+			mapping_file = os.path.join(CFGPATH, self._get_safe_provider_filename() + '-sort-override.xml')
+			root = ET.Element('mapping')
+		categories = root.find('categories')
+		if categories is None:
+			categories = ET.Element('categories')
+			root.insert(0, categories)
+		nodes = OrderedDict((node.get('name'), node) for node in categories.findall('category'))
+		for node in nodes.values():
+			categories.remove(node)
+
+		def add(name, enabled):
+			node = nodes.pop(name, None)
+			if node is None:
+				node = ET.Element('category', {'name': name, 'nameOverride': ''})
+			node.set('enabled', 'true' if enabled else 'false')
+			node.tail = '\n    '
+			categories.append(node)
+
+		vod_output = False
+		for group in groups:
+			if group['vod'] and not vod_output:
+				# the position of all VOD bouquets
+				add('VOD', any(x['enabled'] for x in groups if x['vod']))
+				vod_output = True
+			add(group['name'], group['enabled'])
+		for node in nodes.values():  # bouquets that are not in the playlist at the moment
+			categories.append(node)
+
+		with open(mapping_file + '.new', 'wb') as f:
+			f.write(ET.tostring(root, encoding='utf-8', xml_declaration=True))
+		os.replace(mapping_file + '.new', mapping_file)
+
 	def filter_channels(self):
 		"""Remove the live channels the user does not want"""
 		exclude = None
@@ -1198,14 +1269,40 @@ class Provider:
 				del self._dictchannels[cat]
 		print('[e2m3u2b] channels removed by the filters: ', removed)
 
-	def parse_data(self):
-		# sort categories by custom order (if exists)
+	def _sort_categories(self):
+		"""Sort categories by custom order (if exists)"""
 		sorted_categories = self._parse_map_bouquet_xml()
 		self._category_order = list(self._dictchannels.keys())
 		sorted_categories.extend(self._category_order)
 		# remove duplicates, keep order
 		self._category_order = list(OrderedDict((x, True) for x in sorted_categories).keys())
 		self._set_category_type()
+
+	def _move_vod_categories(self):
+		"""Move all VOD categories to the position of the VOD placeholder or to the end"""
+		vod_index = None
+		if "VOD" in self._category_order:
+			# if we have the vod category placeholder from the override use it otherwise
+			# place at end
+			vod_index = self._category_order.index("VOD")
+		else:
+			vod_index = len(self._category_order)
+
+		if vod_index is not None:
+			# move all VOD categories to VOD placeholder position or place at end
+			vod_categories = list((cat for cat in self._category_order if self._category_options[cat].get('type', 'live') == 'vod'))
+			if len(vod_categories):
+				# remove the vod category(s) from current position
+				self._category_order = [x for x in self._category_order if x not in vod_categories]
+				# insert the vod category(s) at the placeholder / first pos
+				self._category_order[vod_index:vod_index] = vod_categories
+				try:
+					self._category_order.remove("VOD")
+				except ValueError:
+					pass  # ignore exception
+
+	def parse_data(self):
+		self._sort_categories()
 
 		# Check for and parse override map
 		self._parse_map_channels_xml()
@@ -1234,26 +1331,7 @@ class Provider:
 					else:
 						x['serviceRef'] = PLACEHOLDER_SERVICE
 
-		vod_index = None
-		if "VOD" in self._category_order:
-			# if we have the vod category placeholder from the override use it otherwise
-			# place at end
-			vod_index = self._category_order.index("VOD")
-		else:
-			vod_index = len(self._category_order)
-
-		if vod_index is not None:
-			# move all VOD categories to VOD placeholder position or place at end
-			vod_categories = list((cat for cat in self._category_order if self._category_options[cat].get('type', 'live') == 'vod'))
-			if len(vod_categories):
-				# remove the vod category(s) from current position
-				self._category_order = [x for x in self._category_order if x not in vod_categories]
-				# insert the vod category(s) at the placeholder / first pos
-				self._category_order[vod_index:vod_index] = vod_categories
-				try:
-					self._category_order.remove("VOD")
-				except ValueError:
-					pass  # ignore exception
+		self._move_vod_categories()
 
 		# Have a look at what we have
 		if DEBUG and TESTRUN:
@@ -1289,7 +1367,7 @@ class Provider:
 					f.write(r.content)
 		except Exception as e:
 			print('[e2m3u2b] download providers panel bouquet file error. Type:', type(e).__name__)
-			print('[e2m3u2b] download providers panel bouquet file error: ', e)
+			print('[e2m3u2b] download providers panel bouquet file error')
 			if DEBUG:
 				raise e
 		self._panel_bouquet_file = filename
@@ -1478,6 +1556,10 @@ class Provider:
 											str(cat_enabled).lower()
 											))
 							vod_category_output = True
+						if self._category_options[cat].get('type', 'live') == 'vod' and self._category_options[cat].get('override'):
+							# only the VOD categories of the override file, there can be hundreds
+							f.write('{}<category name="{}" nameOverride="" enabled="{}" />\r\n'
+									.format(2 * indent, xml_escape(cat), str(self._category_options[cat].get('enabled', True)).lower()))
 
 				f.write('{}</categories>\r\n'.format(indent))
 
@@ -1588,7 +1670,7 @@ class Provider:
 			if self._category_options[cat].get('type', 'live') == 'live':
 				cat_enabled = self._category_options.get(cat, {}).get('enabled', True)
 			else:
-				cat_enabled = self._category_options.get('VOD', {}).get('enabled', True)
+				cat_enabled = self._category_options.get('VOD', {}).get('enabled', True) and self._category_options[cat].get('enabled', True)
 
 			if cat in self._dictchannels and cat_enabled:
 				cat_title = get_category_title(cat, self._category_options)
@@ -1653,7 +1735,7 @@ class Provider:
 							channel_num += 1
 
 						for vodcat in vod_categories:
-							if vodcat in self._dictchannels:
+							if vodcat in self._dictchannels and self._category_options[vodcat].get('enabled', True):
 								# Insert group description placeholder in bouquet
 								f.write("#SERVICE 1:64:0:0:0:0:0:0:0:0:\n")
 								f.write("#DESCRIPTION {}\n". format(vodcat))

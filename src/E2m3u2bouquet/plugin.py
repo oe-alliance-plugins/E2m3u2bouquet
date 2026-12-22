@@ -1,6 +1,8 @@
+from copy import copy
 import errno
 import os
 import time
+import traceback
 
 import twisted.python.runtime
 from Components.config import ConfigClock, ConfigEnableDisable, ConfigSelection, ConfigSelectionNumber, ConfigSubsection, ConfigText, ConfigYesNo, config
@@ -121,10 +123,13 @@ class AutoStartTimer:
         print('[e2m3u2b] AutoStartTimer -> getStatus', file=log)
 
 
-def start_update(epgimport=None):
-    """Run m3u channel update
+def start_update(epgimport=None, provider_name=None):
+    """Run m3u channel update for all providers or only for one
     """
     print('start_update called')
+    if e2m3u2bouquet.Status.is_running:
+        print('[e2m3u2b] an update is already running', file=log)
+        return
 
     e2m3u2b_config = e2m3u2bouquet.Config()
     if os.path.isfile(os.path.join(e2m3u2bouquet.CFGPATH, 'config.xml')):
@@ -134,12 +139,13 @@ def start_update(epgimport=None):
         epgimport_sourcefiles = []
 
         for key, provider_config in e2m3u2b_config.providers.items():
-            if provider_config.enabled and not provider_config.name.startswith('Supplier Name'):
+            if provider_name in (None, provider_config.name) and provider_config.enabled and not provider_config.name.startswith('Supplier Name'):
                 providers_to_process.append(provider_config)
                 epgimport_sourcefilename = os.path.join(e2m3u2bouquet.EPGIMPORTPATH, 'suls_iptv_{}.sources.xml'
                                                         .format(e2m3u2bouquet.get_safe_filename(provider_config.name)))
                 epgimport_sourcefiles.append(epgimport_sourcefilename)
 
+        e2m3u2bouquet.Status.is_running = True
         if twisted.python.runtime.platform.supportsThreads():
             d = threads.deferToThread(start_process_providers, providers_to_process, e2m3u2b_config)
             d.addCallback(start_update_callback, epgimport_sourcefiles, int(time.time()), epgimport)
@@ -167,6 +173,13 @@ def start_update_callback(result, epgimport_sourcefiles, start_time, epgimport=N
 
 
 def start_process_providers(providers_to_process, e2m3u2b_config):
+    try:
+        process_providers(providers_to_process, e2m3u2b_config)
+    finally:
+        e2m3u2bouquet.Status.is_running = False
+
+
+def process_providers(providers_to_process, e2m3u2b_config):
     providers_updated = False
 
     for provider_config in providers_to_process:
@@ -174,10 +187,17 @@ def start_process_providers(providers_to_process, e2m3u2b_config):
 
         if int(time.time()) - int(provider.config.last_provider_update) > 21600:
             # wait at least 6 hours (21600s) between update checks
-            providers_updated = provider.provider_update()
+            providers_updated = provider.provider_update() or providers_updated
 
         print('[e2m3u2b] Starting backend script {}'.format(provider.config.name), file=log)
-        provider.process_provider()
+        try:
+            # a copy, the login must not get into the urls of the config
+            provider.config = copy(provider.config)
+            provider.process_provider()
+        except Exception as e:  # go on with the next provider
+            print('[e2m3u2b] {} failed: {}: {}'.format(provider.config.name, type(e).__name__, e), file=log)
+            if config.plugins.e2m3u2b.debug.value:
+                traceback.print_exc()
         print('[e2m3u2b] Finished backend script {}'.format(provider.config.name), file=log)
 
     if providers_updated:
