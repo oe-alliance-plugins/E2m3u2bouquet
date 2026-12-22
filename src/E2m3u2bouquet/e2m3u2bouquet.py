@@ -17,7 +17,9 @@ import unicodedata
 import datetime
 import io
 import tempfile
+import threading
 import hashlib
+import queue
 import socket
 from PIL import Image
 from collections import OrderedDict
@@ -67,6 +69,7 @@ myheaders = {
 # seconds to connect and to wait for data: some providers need long to create the playlist
 DOWNLOAD_TIMEOUT = (10, 120)
 PICON_TIMEOUT = (5, 15)
+PICON_THREADS = 8
 
 
 class CLIError(Exception):
@@ -1118,8 +1121,7 @@ class Provider:
 		self._parse_panel_bouquet()
 
 	def download_picons(self):
-		len_channels = len(self._dictchannels)
-		self._update_status('----Downloading Picon files (0/%d), please be patient----' % len_channels)
+		self._update_status('----Downloading Picon files, please be patient----')
 		print('\n{}'.format(Status.message))
 		print('If no Picons exist this will take a few minutes')
 		try:
@@ -1128,15 +1130,36 @@ class Provider:
 			if e.errno != errno.EEXIST:
 				raise
 
-		i = 1
-		for cat in self._dictchannels:
-			if self._category_options[cat].get('type', 'live') == 'live':
-				self._update_status('----Downloading Picon files (%d/%d), please be patient----' % (i, len_channels))
-				i += 1
-				# Download Picon if not VOD
-				for x in self._dictchannels[cat]:
-					if not x['stream-name'].startswith('placeholder_'):
-						self._download_picon_file(x)
+		jobs = queue.Queue()
+		names = set()
+		for cat, channels in self._dictchannels.items():
+			options = self._category_options[cat]
+			# no Picons for VOD and disabled bouquets
+			if options.get('type', 'live') == 'live' and options.get('enabled', True):
+				for x in channels:
+					if not x['stream-name'].startswith('placeholder_') and x['enabled'] and x['tvg-logo']:
+						name = self._get_picon_name(x)
+						if name not in names:  # two threads must not write the same file
+							names.add(name)
+							jobs.put(x)
+
+		def worker():
+			while True:
+				try:
+					channel = jobs.get_nowait()
+				except queue.Empty:
+					return
+				try:
+					self._download_picon_file(channel)
+				except Exception as e:
+					print('[e2m3u2b] picon error: ', type(e).__name__)
+				self._update_status('----Downloading Picon files (%d/%d), please be patient----' % (len(names) - jobs.qsize(), len(names)))
+
+		threads = [threading.Thread(target=worker) for _i in range(min(PICON_THREADS, len(names)))]
+		for thread in threads:
+			thread.start()
+		for thread in threads:
+			thread.join()
 		self._update_status('Picons download completed...')
 		print('\n{}'.format(Status.message))
 		print('Box will need restarted for Picons to show...')
