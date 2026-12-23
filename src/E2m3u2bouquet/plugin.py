@@ -2,7 +2,7 @@ import os
 import time
 import traceback
 
-from Components.config import ConfigClock, ConfigEnableDisable, ConfigSelection, ConfigSelectionNumber, ConfigSubsection, ConfigText, ConfigYesNo, config
+from Components.config import ConfigClock, ConfigSelection, ConfigSelectionNumber, ConfigSubsection, ConfigText, ConfigYesNo, config
 from Components.PluginComponent import plugins
 from enigma import eEPGCache, eTimer
 from Plugins.Plugin import PluginDescriptor
@@ -19,7 +19,7 @@ except ImportError:
 	EPGConfig = None
 
 config.plugins.e2m3u2b = ConfigSubsection()
-config.plugins.e2m3u2b.debug = ConfigEnableDisable(default=False)
+config.plugins.e2m3u2b.debug = ConfigYesNo(default=False)
 config.plugins.e2m3u2b.autobouquetupdate = ConfigYesNo(default=False)
 config.plugins.e2m3u2b.scheduletype = ConfigSelection(default='interval', choices=[('interval', _('interval')), ('fixed time', _('fixed time'))])
 config.plugins.e2m3u2b.updateinterval = ConfigSelectionNumber(default=6, min=2, max=48, stepwidth=1)

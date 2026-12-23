@@ -175,11 +175,16 @@ def read_dvb_channels(path):
 
 
 def get_dvb_index(channels):
-	"""Return the best satellite channel for each name, HD first"""
+	"""Return the best satellite channel for each name: HD, SD, UHD. UHD channels often have programmes of their own, they
+	are also stored with their quality
+	"""
 	index = {}
 	for name, reference in channels:
 		key = get_key(name)
 		quality = get_quality(name)
+		if key and quality == 3:
+			index.setdefault((key, quality), (quality, name, reference))
+			quality = 0
 		if key and (key not in index or quality > index[key][0]):
 			index[key] = (quality, name, reference)
 	return dict((key, value[1:]) for key, value in index.items())
@@ -190,7 +195,8 @@ def find_dvb_channel(name, group, index, countries):
 	country, name = split_country(name, group)
 	if country and country not in countries:
 		return None
-	return index.get(get_key(name))
+	key = get_key(name)
+	return index.get((key, get_quality(name))) or index.get(key)
 
 
 def _unpack(chunks):

@@ -194,6 +194,15 @@ of entered using the remote
 ##### v0.12.1
 * German translation completed
 
+##### v0.12.2
+* Fix the entries of the main menu not being selectable and too small in FHD and WQHD
+* Fix the update of providers with picons that were added in the menu or in the browser
+* Fix the bouquets of a folder being shown a second time at the top of the list, and keep the name of the bouquet list
+* Accept picons whose type is stated wrongly by the server, a missing picon folder does not stop the update
+* EPG of satellite channels: prefer HD, use UHD only for UHD channels
+* The list of providers says when it is empty, the deletion of a provider has to be confirmed with Yes
+* The status does not show the reading of the playlist by the bouquet selection any more
+
 ---
 
 ### 📜 License Information [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)

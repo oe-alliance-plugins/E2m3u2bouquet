@@ -14,11 +14,11 @@ from Screens.Screen import Screen
 from twisted.internet import threads
 
 from . import _, e2m3u2bouquet, log
-from .skinparts import ICON, get_list, get_skin, get_text, load_icon
+from .skinparts import ICON, get_list, get_skin, get_text, load_blank, load_icon
 
 
 class E2m3u2b_Providers(Screen):
-	skin = get_skin(4, get_list(490, ICON, get_text(52, 710, 1)) + '<widget name="no_providers" position="10,60" size="780,490" font="Regular;20" zPosition="4" />')
+	skin = get_skin(4, get_list(490, ICON, get_text(52, 710, 1)) + '<widget name="no_providers" position="10,110" size="780,440" font="Regular;20" zPosition="4" />')
 	closed = True  # enigma2 deletes all attributes of the object when the screen is closed
 
 	def __init__(self, session):
@@ -30,7 +30,6 @@ class E2m3u2b_Providers(Screen):
 		self.e2m3u2b_config.read_config()
 
 		self['list'] = List([])
-		self['pleasewait'] = Label()  # for skins that contain it
 		self['no_providers'] = Label(_('No providers please add one (use green button) or create config.xml file'))
 		self['key_red'] = Button(_('Cancel'))
 		self['key_green'] = Button(_('Add'))
@@ -50,9 +49,9 @@ class E2m3u2b_Providers(Screen):
 		self.onLayoutFinish.append(self.refresh)
 
 	def refresh(self, *args):
-		self['pleasewait'].hide()
-		self['list'].setList([(load_icon('lock_on' if x.enabled else 'lock_off'), x.name, '') for x in self.e2m3u2b_config.providers.values()])
-		if self.e2m3u2b_config.providers:
+		providers = [(load_icon('lock_on' if x.enabled else 'lock_off'), x.name, '') for x in self.e2m3u2b_config.providers.values()]
+		self['list'].setList(providers or [(load_blank(), _('No providers'), '')])  # not all skins contain no_providers
+		if providers:
 			self['no_providers'].hide()
 		else:
 			self['no_providers'].show()
@@ -151,7 +150,8 @@ class E2m3u2b_Providers(Screen):
 
 class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
 	skin = get_skin(4, '<widget name="config" position="10,60" size="880,385" font="Regular;22" itemHeight="35" scrollbarMode="showOnDemand" />'
-		'<widget name="description" position="10,455" size="880,135" font="Regular;20" />', 900, 600)
+		'<widget name="description" position="10,455" size="880,135" font="Regular;20" />'
+		'<widget name="HelpWindow" position="400,550" size="1,1" />', 900, 600)
 
 	def __init__(self, session, providers_config, provider):
 		Screen.__init__(self, session)
@@ -350,7 +350,7 @@ class E2m3u2b_Providers_Config(ConfigListScreen, Screen):
 		if self.is_new:
 			self.close()
 		else:
-			self.session.openWithCallback(self.delete_confirm, MessageBox, _('Confirm deletion of provider {}').format(self.provider.name))
+			self.session.openWithCallback(self.delete_confirm, MessageBox, _('Confirm deletion of provider {}').format(self.provider.name), default=False)
 
 	def change_files(self, function, *args):
 		try:

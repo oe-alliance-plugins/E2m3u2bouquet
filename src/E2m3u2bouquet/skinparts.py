@@ -1,6 +1,8 @@
 """Parts of the embedded skins, for all screens that the skin of the receiver does not contain. They are made for
 1280x720, "resolution" adapts them to the current resolution each time a screen is opened.
 """
+import os
+
 from Tools.Directories import SCOPE_CURRENT_SKIN, resolveFilename
 from Tools.LoadPixmap import LoadPixmap
 
@@ -25,10 +27,15 @@ def get_list(height, *columns):
 			'{{"template": [{}], "fonts": [gFont("Regular", 22)], "itemHeight": 34}}</convert></widget>').format(height, ', '.join(columns))
 
 
+def load_blank():
+	"""Transparent icon. The entries of a list whose first column is None cannot be selected"""
+	return LoadPixmap(cached=True, path=os.path.join(os.path.dirname(__file__), 'images', 'blank.png'))
+
+
 def load_icon(name):
-	"""Load an icon of the skin, None if there is none"""
+	"""Load an icon of the skin, a transparent one if there is none"""
 	for path in ('icons/{}.png', 'skin_default/icons/{}.png'):
 		icon = LoadPixmap(cached=True, path=resolveFilename(SCOPE_CURRENT_SKIN, path.format(name)))
 		if icon:
 			return icon
-	return None
+	return load_blank()

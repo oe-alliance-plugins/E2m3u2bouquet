@@ -109,7 +109,7 @@ def uninstaller():
 	"""Remove all bouquets and EPG sources of the plugin"""
 	print('[e2m3u2b] removing the bouquets and EPG sources', file=log)
 	for fname in os.listdir(ENIGMAPATH):
-		if 'userbouquet.suls_iptv_' in fname or 'bouquets.tv.bak' in fname:
+		if 'bouquet.suls_iptv_' in fname or 'bouquets.tv.bak' in fname:
 			os.remove(os.path.join(ENIGMAPATH, fname))
 	if os.path.isdir(EPGIMPORTPATH):
 		for fname in os.listdir(EPGIMPORTPATH):
@@ -176,7 +176,7 @@ def get_provider_names():
 
 def is_provider_bouquet(text, name, names):
 	"""Is this the file name or the index line of a bouquet of the provider? "Sky" and "Sky 2" start the same"""
-	_start, found, rest = text.partition('userbouquet.suls_iptv_')
+	_start, found, rest = text.partition('bouquet.suls_iptv_')  # userbouquet or subbouquet
 	return bool(found) and rest.startswith(name + '_') and not any(
 		len(other) > len(name) and other.startswith(name + '_') and rest.startswith(other + '_') for other in names)
 
@@ -225,7 +225,7 @@ def rename_provider_files(old, new):
 
 	def rename_links(line):
 		if is_provider_bouquet(line, old, names):
-			return line.replace('userbouquet.suls_iptv_' + old, 'userbouquet.suls_iptv_' + new, 1)
+			return line.replace('bouquet.suls_iptv_' + old, 'bouquet.suls_iptv_' + new, 1)
 		return line
 
 	# first the new files, then the index, then remove the old files: the index always fits
@@ -426,7 +426,7 @@ class Provider:
 			return
 		try:
 			r = requests.get(logo_url, headers=myheaders, timeout=PICON_TIMEOUT)
-			if r.status_code != 200 or not r.headers['Content-Type'].lower().startswith('image/'):
+			if r.status_code != 200:  # the type is checked below, some servers do not send the right one
 				raise ValueError('no image')
 			with open(path, 'wb') as f:
 				f.write(r.content)
@@ -619,7 +619,9 @@ class Provider:
 		return count + padding
 
 	def _get_bouquet_filename(self, cat_filename):
-		return 'userbouquet.suls_iptv_{}_{}.tv'.format(self._get_safe_provider_filename(), cat_filename)
+		# enigma2 adds each userbouquet file to the main list, bouquets inside of another one need this name
+		kind = 'subbouquet' if self.config.bouquet_folder and cat_filename else 'userbouquet'
+		return '{}.suls_iptv_{}_{}.tv'.format(kind, self._get_safe_provider_filename(), cat_filename)
 
 	def _get_bouquet_index_name(self, cat_filename):
 		return BOUQUET_LINE.format(self._get_bouquet_filename(cat_filename))
@@ -629,7 +631,8 @@ class Provider:
 		if iptv_bouquets:
 			current_bouquets = self._get_current_bouquet_indexes()
 			bouquets = iptv_bouquets + current_bouquets if self.config.bouquet_top else current_bouquets + iptv_bouquets
-			write_bouquet_index(['#NAME Bouquets (TV)\n'] + bouquets)
+			name = next((line for line in read_bouquet_index() if line.startswith('#NAME')), '#NAME Bouquets (TV)\n')
+			write_bouquet_index([name] + bouquets)
 
 	def _get_current_bouquet_indexes(self):
 		"""Get all the bouquet indexes except this provider"""
@@ -733,8 +736,10 @@ class Provider:
 				self.config.password = password_param[0]
 
 	def _update_status(self, message):
-		Status.message = '{}: {}'.format(self.config.name, message)
-		print('[e2m3u2b] {}'.format(Status.message), file=log)
+		text = '{}: {}'.format(self.config.name, message)
+		if Status.is_running:  # the bouquet selection reads the playlist, too
+			Status.message = text
+		print('[e2m3u2b] {}'.format(text), file=log)
 
 	def _add_warning(self, message):
 		"""Add a message that is shown at the end of the update"""
@@ -758,7 +763,7 @@ class Provider:
 	def prepare_config(self):
 		"""Fill in the defaults and the username and password of the urls"""
 		self.config = config = copy(self.config)  # the login must not get into the urls of the config file
-		if config.icon_path is None:
+		if not config.icon_path:
 			config.icon_path = PICONSPATH
 		if config.name is None:
 			config.name = 'E2m3u2Bouquet'
@@ -1330,7 +1335,11 @@ class Provider:
 					self._panel_bouquet[key] = value
 
 	def download_picons(self):
-		os.makedirs(self.config.icon_path, exist_ok=True)
+		try:
+			os.makedirs(self.config.icon_path, exist_ok=True)
+		except OSError as e:  # the bouquets are more important
+			print('[e2m3u2b] unable to create the picon directory: ', e, file=log)
+			return
 		jobs = queue.Queue()
 		names = set()
 		for cat, channels in self._dictchannels.items():
@@ -1559,18 +1568,18 @@ def create_favourites_bouquet(keywords, name):
 		names = get_provider_names()
 		for provider_name in names:
 			# files of the live bouquets, also inside of a bouquet with all bouquets of a provider
-			start = 'userbouquet.suls_iptv_{}_'.format(provider_name)
+			start = 'bouquet.suls_iptv_{}_'.format(provider_name)
 			files = []
 			for line in index:
 				if is_provider_bouquet(line, provider_name, names):
 					fname = line.split('"')[1]
-					if fname == start + '.tv':
+					if fname == 'user{}.tv'.format(start):
 						with open(os.path.join(ENIGMAPATH, fname), encoding='utf-8') as f:
 							files.extend(x.split('"')[1] for x in f if 'FROM BOUQUET' in x)
 					else:
 						files.append(fname)
 			for fname in files:
-				if fname[len(start):].startswith(('VOD', 'vod_-_')) or not os.path.isfile(os.path.join(ENIGMAPATH, fname)):
+				if fname.partition(start)[2].startswith(('VOD', 'vod_-_')) or not os.path.isfile(os.path.join(ENIGMAPATH, fname)):
 					continue
 				with open(os.path.join(ENIGMAPATH, fname), encoding='utf-8') as f:
 					for line in f:

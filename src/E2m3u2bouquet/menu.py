@@ -16,7 +16,7 @@ from . import PluginLanguageDomain, _, e2m3u2bouquet, log
 from . import plugin as E2m3u2b_Plugin
 from .about import E2m3u2b_About
 from .providers import E2m3u2b_Providers
-from .skinparts import get_list, get_skin, get_text
+from .skinparts import get_list, get_skin, get_text, load_blank
 
 try:
 	from Plugins.Extensions.EPGImport import EPGImport
@@ -41,7 +41,7 @@ class E2m3u2b_Menu(Screen):
 			(_('Show Log'), lambda: self.session.open(E2m3u2b_Log)),
 			(_('About'), lambda: self.session.open(E2m3u2b_About)),
 		)
-		self['list'] = List([(None, text) for text, _function in self.entries])  # skins can show an icon first
+		self['list'] = List([])
 		self['key_red'] = Button(_('Exit'))
 		self['key_green'] = Button(_('Run'))
 		self['actions'] = ActionMap(['ColorActions', 'SetupActions', 'MenuActions'],
@@ -57,6 +57,11 @@ class E2m3u2b_Menu(Screen):
 		if EPGImport and config.plugins.e2m3u2b.do_epgimport.value:
 			# skip channelfilter for IPTV
 			self.epgimport = EPGImport.EPGImport(eEPGCache.getInstance(), lambda x: True)
+		self.onLayoutFinish.append(self.layout_finished)
+
+	def layout_finished(self):
+		# enigma2 adapts a list to the resolution only if it is filled after the layout. Skins can show an icon first
+		self['list'].setList([(load_blank(), text) for text, _function in self.entries])
 
 	def openSelected(self):
 		self.entries[self['list'].getIndex()][1]()
