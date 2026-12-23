@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2022-10-21 11:46+0200\n"
+"POT-Creation-Date: 2026-12-22 23:36+0100\n"
 "PO-Revision-Date: 2022-10-21 12:45+0200\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -21,14 +21,48 @@ msgstr ""
 msgid "About"
 msgstr "Über"
 
+msgid "Account information"
+msgstr "Kontoinformationen"
+
 msgid "Add"
 msgstr "Hinzufügen"
+
+msgid "Address of the EPG, leave it empty to use the one of the playlist. USERNAME & PASSWORD will be replaced by values below"
+msgstr "Adresse des EPG. Leer lassen, um die Adresse aus der Playlist zu verwenden. USERNAME & PASSWORD werden durch die Werte unten ersetzt"
+
+msgid "Address of the playlist or the path of a file on the receiver, also packed (gz, xz, zip). Press the blue key to select a file. USERNAME & PASSWORD will be replaced by values below"
+msgstr "Adresse der Playlist oder Pfad einer Datei auf dem Receiver, auch gepackt (gz, xz, zip). Mit der blauen Taste eine Datei auswählen. USERNAME & PASSWORD werden durch die Werte unten ersetzt"
+
+msgid "All"
+msgstr "Alle"
 
 msgid "All IPTV type:"
 msgstr "Alle IPTV Typen:"
 
+msgid "All channels"
+msgstr "Alle Kanäle"
+
+msgid "All on/off"
+msgstr "Alle ein/aus"
+
+msgid "Applying the override file..."
+msgstr "Override-Datei wird angewendet..."
+
+msgid "Assign"
+msgstr "Zuordnen"
+
+#, python-brace-format
+msgid "Assign the EPG - {}"
+msgstr "EPG zuordnen - {}"
+
+msgid "Assign the EPG of the channels"
+msgstr "EPG der Kanäle zuordnen"
+
 msgid "Attempt Epg Import"
 msgstr "EPG Import einbeziehen"
+
+msgid "Automatic"
+msgstr "Automatisch"
 
 msgid "Automatic bouquet update (schedule)"
 msgstr "Automatische Aktualisierung des Bouquets (Zeitplan)"
@@ -40,19 +74,31 @@ msgid "Automatically download Picons"
 msgstr "Picons automatisch herunterladen"
 
 msgid "Automatically run Epg Import after bouquet update"
-msgstr ""
-"Automatisches Ausführen von EPG Import nach Aktualisierung des Bouquets"
+msgstr "Automatisches Ausführen von EPG Import nach Aktualisierung des Bouquets"
+
+msgid "Bouquet with keywords"
+msgstr "Bouquet mit Suchwörtern"
+
+msgid "Bouquet with new channels:"
+msgstr "Bouquet mit neuen Kanälen:"
+
+msgid "Bouquets"
+msgstr "Bouquets"
+
+msgid "Bouquets in one folder:"
+msgstr "Bouquets in einem Ordner:"
 
 msgid "Cancel"
 msgstr "Abbrechen"
+
+msgid "Channels with the same name as a satellite, cable or terrestrial channel in your bouquets use its EPG and picon. Such channels are not part of the EPG import"
+msgstr "Kanäle mit dem gleichen Namen wie ein Satelliten-, Kabel- oder Antennenkanal in den eigenen Bouquets verwenden dessen EPG und Picon. Diese Kanäle sind nicht Teil des EPG-Imports"
 
 msgid "Check providers bouquet"
 msgstr "Überprüfe Bouquets des Anbieters"
 
 msgid "Choose either a fixed time or an hourly update interval"
-msgstr ""
-"Wähle zwischen einer festen Zeit oder einem stündlichen "
-"Aktualisierungsintervall"
+msgstr "Wähle zwischen einer festen Zeit oder einem stündlichen Aktualisierungsintervall"
 
 msgid "Choose level of settings. Expert shows all options"
 msgstr "Wähle Stufe der Einstellungen. Experte zeigt alle Optionen"
@@ -63,8 +109,18 @@ msgstr "Schließen"
 msgid "Configure"
 msgstr "Konfigurieren"
 
+#, python-brace-format
 msgid "Confirm deletion of provider {}"
-msgstr "Bestätige löschen des Anbieters"
+msgstr "Anbieter {} wirklich löschen?"
+
+msgid "Connections:"
+msgstr "Verbindungen:"
+
+msgid "Countries for the EPG:"
+msgstr "Länder für das EPG:"
+
+msgid "Countries of your satellite channels, e.g. DE, AT. Leave it empty to use the ones of the language of the receiver"
+msgstr "Länder der eigenen Satellitenkanäle, z.B. DE, AT. Leer lassen, um die Länder zur Sprache des Receivers zu verwenden"
 
 msgid "Create Bouquets"
 msgstr "Erstelle Bouquets"
@@ -72,20 +128,51 @@ msgstr "Erstelle Bouquets"
 msgid "Create a bouquet containing all channels"
 msgstr "Erstelle ein Bouquet welches alle Kanäle beinhaltet"
 
+msgid "Create a bouquet with the channels the provider has added in the last 7 days"
+msgstr "Erstellt ein Bouquet mit den Kanälen, die der Anbieter in den letzten 7 Tagen hinzugefügt hat"
+
+msgid "Create a bouquet with the matching channels of all providers in this order, separated by commas, e.g. =Das Erste, =ZDF, Sky Sport*, News. * is any part of a word, = only the channel with this name"
+msgstr "Erstellt ein Bouquet mit den passenden Kanälen aller Anbieter in dieser Reihenfolge, durch Kommas getrennt, z.B. =Das Erste, =ZDF, Sky Sport*, News. * steht für einen beliebigen Teil eines Wortes, = nur für den Kanal mit diesem Namen"
+
 msgid "Create all channels bouquet:"
 msgstr "Erstelle Bouquet mit allen Kanälen:"
 
+msgid "Creates bouquets from the playlists of IPTV providers"
+msgstr "Erstellt Bouquets aus den Playlists von IPTV-Anbietern"
+
+msgid "Creating the EPG sources..."
+msgstr "EPG-Quellen werden erstellt..."
+
+msgid "Creating the bouquets..."
+msgstr "Bouquets werden erstellt..."
+
 msgid "Debug mode"
-msgstr ""
+msgstr "Debugmodus"
+
+msgid "Default"
+msgstr "Standard"
 
 msgid "Delete"
 msgstr "Löschen"
 
+#, python-brace-format
 msgid "Delete provider {}"
 msgstr "Lösche Anbieter {}"
 
 msgid "Delete:"
 msgstr "Löschen:"
+
+msgid "Developers:"
+msgstr "Entwickler:"
+
+msgid "Downloading the bouquet of the provider..."
+msgstr "Bouquet des Anbieters wird heruntergeladen..."
+
+msgid "Downloading the picons..."
+msgstr "Picons werden heruntergeladen..."
+
+msgid "Downloading the playlist..."
+msgstr "Playlist wird heruntergeladen..."
 
 msgid ""
 "EPG Import not found\n"
@@ -94,24 +181,34 @@ msgstr ""
 "EPG Import nicht gefunden\n"
 "Bitte EPG Import Plugin installieren"
 
+#, python-brace-format
 msgid "EPG Import: Importing {} {} events"
 msgstr "EPG Import: Importiere {} {} Ereignisse"
+
+msgid "EPG and picon of satellite channels:"
+msgstr "EPG und Picon der Satellitenkanäle:"
+
+msgid "EPG time offset:"
+msgstr "EPG-Zeitverschiebung:"
+
+msgid "EPG url:"
+msgstr "EPG-URL:"
+
+msgid "Empty fields of an existing provider are not changed."
+msgstr "Leere Felder eines vorhandenen Anbieters werden nicht geändert."
 
 msgid "Enable debug mode. Do not enable unless requested"
 msgstr "Aktiviere Debugmodus. Nur aktivieren wenn gefordert"
 
+#, python-brace-format
 msgid "Enable provider {}"
 msgstr "Aktiviere Anbieter {}"
 
 msgid "Enable this option to check and use providers custom service refs"
-msgstr ""
-"Aktivieren Sie diese Option, um benutzerdefinierte Service-Referenzen von "
-"Anbietern zu prüfen und zu verwenden"
+msgstr "Aktivieren Sie diese Option, um benutzerdefinierte Service-Referenzen von Anbietern zu prüfen und zu verwenden"
 
 msgid "Enable to create multiple VOD bouquets rather than single VOD bouquet"
-msgstr ""
-"Ermöglicht die Erstellung mehrerer VOD-Bouquets anstelle eines einzelnen VOD-"
-"Bouquets"
+msgstr "Ermöglicht die Erstellung mehrerer VOD-Bouquets anstelle eines einzelnen VOD-Bouquets"
 
 msgid "Enable to update bouquets on a schedule"
 msgstr "Aktualisierung der Bouquets nach einem Zeitplan ermöglichen"
@@ -119,20 +216,44 @@ msgstr "Aktualisierung der Bouquets nach einem Zeitplan ermöglichen"
 msgid "Enabled:"
 msgstr "Aktivieren:"
 
+msgid "Enter a provider with the browser"
+msgstr "Anbieter im Browser eingeben"
+
 msgid "Exit"
 msgstr "Beenden"
 
-msgid "IPTV Bouquet Maker"
-msgstr ""
+msgid "Expires:"
+msgstr "Läuft ab:"
 
-msgid "IPTV Bouquet Maker - Providers"
-msgstr "IPTV Bouquet Maker - Anbieter"
+msgid "Faster with large playlists of Xtream Codes servers (address with get.php). Live channels and movies only, series need the playlist. If it fails the playlist is used"
+msgstr "Schneller bei großen Playlists von Xtream-Codes-Servern (Adresse mit get.php). Nur Live-Kanäle und Filme, für Serien ist die Playlist nötig. Bei einem Fehler wird die Playlist verwendet"
+
+msgid "File"
+msgstr "Datei"
+
+msgid "Find the EPG by name:"
+msgstr "EPG nach Namen suchen:"
+
+msgid "Find the EPG of channels whose id is missing or wrong by their name. The start of the EPG file is downloaded for this"
+msgstr "Sucht das EPG von Kanälen mit fehlender oder falscher ID anhand des Namens. Dafür wird der Anfang der EPG-Datei heruntergeladen"
+
+msgid "Hours to add to the times of the EPG if all programmes are shown too early or too late"
+msgstr "Stunden, um die das EPG verschoben wird, wenn alle Sendungen zu früh oder zu spät angezeigt werden"
+
+msgid "IPTV Bouquet Maker"
+msgstr "IPTV Bouquet Maker"
 
 msgid "IPTV Bouquet Maker Configure"
 msgstr "IPTV Bouquet Maker Konfigurieren"
 
+msgid "IPTV TV archive"
+msgstr "IPTV-TV-Archiv"
+
 msgid "IPTV bouquet position"
 msgstr "IPTV Bouquet Position"
+
+msgid "IPTV favourites"
+msgstr "IPTV-Favoriten"
 
 msgid "IPTV for Enigma2 - E2m3u2bouquet plugin"
 msgstr "IPTV für Enigma2 - E2m3u2bouquet plugin"
@@ -143,38 +264,115 @@ msgstr "Wenn gesetzt, wird der PASSWORD-Platzhalter in Urls ersetzt"
 msgid "If set will replace USERNAME placeholder in urls"
 msgstr "Wenn gesetzt, wird der Platzhalter USERNAME in Urls ersetzt"
 
+msgid "Invalid address. It has to start with http:// or https://."
+msgstr "Ungültige Adresse. Sie muss mit http:// oder https:// beginnen."
+
+msgid "Invalid characters."
+msgstr "Ungültige Zeichen."
+
+msgid "Keep only the first of several channels with the same name in a bouquet"
+msgstr "Von mehreren Kanälen mit gleichem Namen in einem Bouquet nur den ersten behalten"
+
+#, python-brace-format
 msgid "Last channel update: {}"
 msgstr "Letzte Kanalaktualisierung: {}"
+
+msgid "Live channels are removed if their name matches this regular expression, e.g. ^###|PPV"
+msgstr "Live-Kanäle werden entfernt, wenn ihr Name zu diesem regulären Ausdruck passt, z.B. ^###|PPV"
+
+msgid "Log"
+msgstr "Log"
 
 msgid "Log file has been saved to the tmp directory"
 msgstr "Die Logdatei wurde im Verzeichnis tmp gespeichert"
 
+msgid "M3U url:"
+msgstr "M3U-URL:"
+
+msgid "Move"
+msgstr "Verschieben"
+
+msgid "Move the bouquet with up/down and left/right, OK to finish"
+msgstr "Bouquet mit hoch/runter und links/rechts verschieben, OK zum Beenden"
+
+msgid "Multi VOD:"
+msgstr "Mehrere VOD-Bouquets:"
+
+msgid "Name of the bouquet with keywords"
+msgstr "Name des Bouquets mit Suchwörtern"
+
+msgid "Name of the bouquet with the matching channels of all providers"
+msgstr "Name des Bouquets mit den passenden Kanälen aller Anbieter"
+
 msgid "Name:"
-msgstr ""
+msgstr "Name:"
 
-msgid ""
-"No providers please add one (use green button) or create config.xml file"
-msgstr ""
-"Keine Anbieter, bitte einen hinzufügen (drücke grüne Taste) oder erzeuge die "
-"config.xml Datei"
+msgid "New channels"
+msgstr "Neue Kanäle"
 
+msgid "New provider"
+msgstr "Neuer Anbieter"
+
+msgid "No account information. It is only available for playlists of Xtream Codes servers."
+msgstr "Keine Kontoinformationen. Es gibt sie nur für Playlists von Xtream-Codes-Servern."
+
+msgid "No bouquets found. Check the address of the playlist."
+msgstr "Keine Bouquets gefunden. Bitte die Adresse der Playlist prüfen."
+
+msgid "No channels found. Please update this provider first."
+msgstr "Keine Kanäle gefunden. Bitte zuerst diesen Anbieter aktualisieren."
+
+msgid "No providers please add one (use green button) or create config.xml file"
+msgstr "Keine Anbieter, bitte einen hinzufügen (drücke grüne Taste) oder erzeuge die config.xml Datei"
+
+msgid "No satellite channel, EPG of the playlist"
+msgstr "Kein Satellitenkanal, EPG der Playlist"
+
+msgid "Normally should be left disabled. Setting to enabled may allow recording on some boxes. If you playback issues (e.g. stuttering on channels) set back to disabled"
+msgstr "Normal deaktiviert lassen. Aktiviert kann es Aufnahmen auf manchen Boxen ermöglichen. Bei Problemen bei der Wiedergabe bitte wieder deaktivieren"
+
+#, python-brace-format
 msgid ""
-"Normally should be left disabled. Setting to enabled may allow recording on "
-"some boxes. If you playback issues (e.g. stuttering on channels) set back to "
-"disabled"
+"Open this address in the browser of a computer or phone in your home network:\n"
+"\n"
+"http://{}:{}\n"
+"\n"
+"PIN: {}"
 msgstr ""
-"Normal deaktiviert lassen. Aktiviert kann es Aufnahmen auf manchen Boxen "
-"ermöglichen. Bei Problemen bei der Wiedergabe bitte wieder deaktivieren"
+"Diese Adresse im Browser eines Computers oder Handys im Heimnetz öffnen:\n"
+"\n"
+"http://{}:{}\n"
+"\n"
+"PIN: {}"
 
 msgid "Override service refs"
 msgstr "Überschreibe Service Referenzen"
 
+msgid "PIN shown on the TV"
+msgstr "PIN, die am Fernseher angezeigt wird"
+
 msgid "Password:"
 msgstr "Passwort:"
+
+msgid "Picons:"
+msgstr "Picons:"
+
+msgid "Play"
+msgstr "Abspielen"
+
+msgid "Please enter a name."
+msgstr "Bitte einen Namen eingeben."
+
+msgid "Please enter the address of the playlist."
+msgstr "Bitte die Adresse der Playlist eingeben."
 
 msgid "Please wait..."
 msgstr "Bitte warten..."
 
+msgid "Provider"
+msgstr "Anbieter"
+
+#, python-brace-format
 msgid "Provider Configure - {}"
 msgstr "Anbieter konfigurieren - {}"
 
@@ -184,13 +382,44 @@ msgstr "Anbieter Name"
 msgid "Providers"
 msgstr "Anbieter"
 
-msgid "Providers EPG url. USERNAME & PASSWORD will be replaced by values below"
-msgstr ""
-"Anbieter EPG Url. USERNAME & PASSWORD werden durch folgende Werte ersetzt"
+msgid "Put all bouquets of this provider into one bouquet"
+msgstr "Alle Bouquets dieses Anbieters in ein gemeinsames Bouquet legen"
 
-msgid "Providers M3U url. USERNAME & PASSWORD will be replaced by values below"
-msgstr ""
-"Anbieter M3U url. USERNAME & PASSWORD werden durch folgende Werte ersetzt"
+msgid "Quality filter:"
+msgstr "Qualitätsfilter:"
+
+msgid "Reading the channels from the Xtream API..."
+msgstr "Kanäle werden über die Xtream-API gelesen..."
+
+msgid "Reading the channels of the EPG..."
+msgstr "Kanäle des EPG werden gelesen..."
+
+msgid "Reading the new data of the provider..."
+msgstr "Neue Daten des Anbieters werden gelesen..."
+
+msgid "Reading the playlist..."
+msgstr "Playlist wird gelesen..."
+
+msgid "Really close without saving settings?"
+msgstr "Wirklich schließen, ohne die Einstellungen zu speichern?"
+
+msgid "Regular expression=>new text, several separated by ;; e.g. ^VIP =>;;Fernsehen=>TV"
+msgstr "Regulärer Ausdruck=>neuer Text, mehrere durch ;; getrennt, z.B. ^VIP =>;;Fernsehen=>TV"
+
+msgid "Remove SD channels if the same bouquet contains them in HD or UHD, or remove all UHD channels"
+msgstr "SD-Kanäle entfernen, wenn sie im selben Bouquet in HD oder UHD vorhanden sind, oder alle UHD-Kanäle entfernen"
+
+msgid "Remove channels (regex):"
+msgstr "Kanäle entfernen (Regex):"
+
+msgid "Remove duplicate channels:"
+msgstr "Doppelte Kanäle entfernen:"
+
+msgid "Remove from the names:"
+msgstr "Aus den Namen entfernen:"
+
+msgid "Replace in names (regex):"
+msgstr "In Namen ersetzen (Regex):"
 
 msgid "Reset Bouquets"
 msgstr "Zurücksetzen der Bouquets"
@@ -204,31 +433,51 @@ msgstr "Speichern"
 msgid "Schedule type"
 msgstr "Zeitplantyp"
 
-msgid "Select where to place IPTV bouquets"
-msgstr "Auswählen, wo IPTV-Bouquets platziert werden sollen "
+msgid "Search"
+msgstr "Suchen"
 
-msgid "Set the time of day to perform the bouquet update"
-msgstr ""
-"Legen Sie den Tag und die Uhrzeit fest, an dem die Aktualisierung des "
-"Bouquets erfolgen soll"
+msgid "Search for a channel or bouquet"
+msgstr "Kanal oder Bouquet suchen"
+
+msgid "Search for a satellite channel or EPG"
+msgstr "Satellitenkanal oder EPG suchen"
+
+msgid "Select"
+msgstr "Auswählen"
+
+msgid "Select a playlist"
+msgstr "Playlist auswählen"
+
+msgid "Select and sort bouquets"
+msgstr "Bouquets auswählen und sortieren"
+
+#, python-brace-format
+msgid "Select bouquets - {}"
+msgstr "Bouquets auswählen - {}"
+
+msgid "Select where to place IPTV bouquets"
+msgstr "Auswählen, wo IPTV-Bouquets platziert werden sollen"
 
 msgid "Set the number of hours between automatic bouquet updates"
-msgstr ""
-"Legen Sie die Anzahl der Stunden zwischen automatischen Bouquet-"
-"Aktualisierungen fest"
+msgstr "Legen Sie die Anzahl der Stunden zwischen automatischen Bouquet-Aktualisierungen fest"
+
+msgid "Set the time of day to perform the bouquet update"
+msgstr "Uhrzeit festlegen, zu der die Bouquets aktualisiert werden"
 
 msgid "Setup mode:"
 msgstr "Setup-Modus:"
 
-msgid ""
-"Should be left disabled unless you need to use the override.xml to override "
-"service refs (e.g. for DVB to IPTV EPG mapping)"
-msgstr ""
-"Sollte deaktiviert bleiben, es sei denn, Sie verwenden die Datei override."
-"xml, um die Service-Referencen zu überschreiben"
+msgid "Shorten the names of the channels: \"DE: RTL HD\" becomes \"RTL HD\", \"DE: RTL\" or \"RTL\". The quality stays if a bouquet has a channel in several qualities"
+msgstr "Kürzt die Namen der Kanäle: Aus \"DE: RTL HD\" wird \"RTL HD\", \"DE: RTL\" oder \"RTL\". Die Qualität bleibt stehen, wenn ein Bouquet einen Kanal in mehreren Qualitäten enthält"
+
+msgid "Should be left disabled unless you need to use the override.xml to override service refs (e.g. for DVB to IPTV EPG mapping)"
+msgstr "Sollte deaktiviert bleiben, es sei denn, Sie verwenden die Datei override.xml, um die Service-Referencen zu überschreiben"
 
 msgid "Show Log"
 msgstr "Log anzeigen"
+
+msgid "Show a message after an update if an account of an Xtream Codes server ends within this time"
+msgstr "Zeigt nach einer Aktualisierung eine Meldung, wenn ein Konto eines Xtream-Codes-Servers in dieser Zeit abläuft"
 
 msgid "Show in extensions"
 msgstr "Unter Erweiterungen anzeigen"
@@ -239,8 +488,20 @@ msgstr "Im Erweiterungsmenu anzeigen"
 msgid "Show in main menu"
 msgstr "Im Hauptmenu anzeigen"
 
+msgid "Show the TV archive (catch-up) of Xtream Codes servers in the extensions menu and in the menu of the channel list"
+msgstr "Zeigt das TV-Archiv (Catch-up) von Xtream-Codes-Servern im Erweiterungsmenü und im Menü der Kanalliste"
+
+msgid "Show the TV archive in the menus"
+msgstr "TV-Archiv in den Menüs anzeigen"
+
+msgid "Starting..."
+msgstr "Wird gestartet..."
+
 msgid "Status"
-msgstr ""
+msgstr "Status"
+
+msgid "Status:"
+msgstr "Status:"
 
 msgid "Stream type for TV services"
 msgstr "Streamtyp für TV Kanäle"
@@ -251,32 +512,105 @@ msgstr "Streamtyp für VOD"
 msgid "TV Stream Type:"
 msgstr "TV-Stream-Typ:"
 
+#, python-brace-format
+msgid "TV archive - {}"
+msgstr "TV-Archiv - {}"
+
+msgid "TV archive of the current IPTV channel"
+msgstr "TV-Archiv des aktuellen IPTV-Kanals"
+
+msgid "TV archive of the selected IPTV channel"
+msgstr "TV-Archiv des ausgewählten IPTV-Kanals"
+
+msgid "The TV archive is only available for live channels of Xtream Codes servers."
+msgstr "Das TV-Archiv gibt es nur für Live-Kanäle von Xtream-Codes-Servern."
+
+#, python-brace-format
+msgid "The account of {} ends on {}"
+msgstr "Das Konto von {} läuft am {} ab"
+
+#, python-brace-format
+msgid "The account of {} has ended on {}"
+msgstr "Das Konto von {} ist am {} abgelaufen"
+
+#, python-brace-format
+msgid "The file {} does not exist"
+msgstr "Die Datei {} ist nicht vorhanden"
+
+msgid "The package python3-twisted-web is missing."
+msgstr "Das Paket python3-twisted-web fehlt."
+
+msgid "The selection is used at the next update of the bouquets."
+msgstr "Die Auswahl gilt ab der nächsten Aktualisierung der Bouquets."
+
+#, python-brace-format
+msgid "The update has failed: {}"
+msgstr "Die Aktualisierung ist fehlgeschlagen: {}"
+
+#, python-brace-format
+msgid "The update has finished after {} seconds."
+msgstr "Die Aktualisierung wurde nach {} Sekunden abgeschlossen."
+
+msgid "There is already a provider with this name."
+msgstr "Es gibt bereits einen Anbieter mit diesem Namen."
+
+msgid "There is no TV archive for this channel."
+msgstr "Für diesen Kanal gibt es kein TV-Archiv."
+
+msgid "There is no enabled provider."
+msgstr "Es ist kein Anbieter aktiviert."
+
+msgid "This plugin is free and should not be resold"
+msgstr "Dieses Plugin ist kostenlos und sollte nicht verkauft werden"
+
+msgid "This provider is disabled."
+msgstr "Dieser Anbieter ist deaktiviert."
+
+msgid "This provider no longer exists."
+msgstr "Diesen Anbieter gibt es nicht mehr."
+
 msgid ""
-"This will remove the IPTV Bouquets and Epg Importer configs that have been "
-"created.\n"
+"This will remove the IPTV Bouquets and Epg Importer configs that have been created.\n"
 "Proceed?"
 msgstr ""
-"Dadurch werden die erstellten IPTV-Bouquets und Epg-Importer-Konfigurationen "
-"entfernt.\n"
+"Dadurch werden die erstellten IPTV-Bouquets und Epg-Importer-Konfigurationen entfernt.\n"
 "Fortfahren?"
 
 msgid "Time to start update"
 msgstr "Zeit um die Aktualisierung zu starten"
 
+msgid "Too many wrong PINs. Open the screen on the TV again."
+msgstr "Zu viele falsche PINs. Bitte das Fenster am Fernseher neu öffnen."
+
+msgid "Unable to download the playlist"
+msgstr "Die Playlist kann nicht heruntergeladen werden"
+
+msgid "Unable to read the TV archive from the server."
+msgstr "Das TV-Archiv kann nicht vom Server gelesen werden."
+
+msgid "Unable to save the provider."
+msgstr "Der Anbieter kann nicht gespeichert werden."
+
+msgid "Unable to save the selection."
+msgstr "Die Auswahl kann nicht gespeichert werden."
+
+msgid "Unable to save the selection. Is the override file damaged?"
+msgstr "Die Auswahl kann nicht gespeichert werden. Ist die Override-Datei beschädigt?"
+
+msgid "Unable to start the web server."
+msgstr "Der Webserver kann nicht gestartet werden."
+
+msgid "Update"
+msgstr "Aktualisieren"
+
 msgid "Update bouquets at startup"
 msgstr "Aktualisierung der Bouquets beim Start"
 
+msgid "Update even if most channels are missing"
+msgstr "Aktualisieren, auch wenn die meisten Kanäle fehlen"
+
 msgid "Update interval (hours)"
 msgstr "Aktualisierungsintervall (Stunden)"
-
-msgid ""
-"Update of channels will start.\n"
-"This may take a few minutes.\n"
-"Proceed?"
-msgstr ""
-"Aktualisierung startet.\n"
-"Das kann einige Minuten dauern.\n"
-"weitermachen?"
 
 msgid ""
 "Update of channels will start. This may take a few minutes.\n"
@@ -286,23 +620,97 @@ msgstr ""
 "Das kann einige Minuten dauern.\n"
 "weitermachen?"
 
+msgid "Update only this provider"
+msgstr "Nur diesen Anbieter aktualisieren"
+
 msgid "Update still in progress. Please wait."
 msgstr "Aktualisierung läuft noch. Bitte warten."
 
+msgid "Use Xtream API:"
+msgstr "Xtream-API verwenden:"
+
 msgid "Username:"
-msgstr ""
+msgstr "Benutzername:"
 
 msgid "VOD Stream Type:"
 msgstr "VOD Stream-Typ:"
 
+msgid "Warn before an account ends (days)"
+msgstr "Vor Ablauf eines Kontos warnen (Tage)"
+
+msgid "With the help of:"
+msgstr "Mit Hilfe von:"
+
+msgid "Without EPG"
+msgstr "Ohne EPG"
+
+msgid "Wrong PIN"
+msgstr "Falsche PIN"
+
 msgid "bottom"
 msgstr "unten"
+
+msgid "country"
+msgstr "Land"
+
+msgid "country and quality"
+msgstr "Land und Qualität"
 
 msgid "expert"
 msgstr "Experte"
 
+msgid "fixed time"
+msgstr "feste Uhrzeit"
+
+msgid "interval"
+msgstr "Intervall"
+
+msgid "never"
+msgstr "nie"
+
+msgid "no SD if available in HD"
+msgstr "kein SD, wenn in HD vorhanden"
+
+msgid "no UHD"
+msgstr "kein UHD"
+
+msgid "no channels, the bouquets are not changed"
+msgstr "keine Kanäle, die Bouquets werden nicht geändert"
+
+msgid "off"
+msgstr "aus"
+
+#, python-brace-format
+msgid "only {} instead of {} channels, the bouquets are not changed"
+msgstr "nur {} statt {} Kanäle, die Bouquets werden nicht geändert"
+
+msgid "quality"
+msgstr "Qualität"
+
+msgid "satellite"
+msgstr "Satellit"
+
 msgid "simple"
 msgstr "Einfach"
 
+msgid "the override file is damaged and is not used"
+msgstr "die Override-Datei ist beschädigt und wird nicht verwendet"
+
 msgid "top"
 msgstr "oben"
+
+#, python-brace-format
+msgid "{} has been saved."
+msgstr "{} wurde gespeichert."
+
+#, python-brace-format
+msgid "{} of {} bouquets enabled"
+msgstr "{} von {} Bouquets aktiviert"
+
+#, python-brace-format
+msgid "{} of {} channels, * = assigned by hand"
+msgstr "{} von {} Kanälen, * = von Hand zugeordnet"
+
+#, python-brace-format
+msgid "{}: the update has failed ({})"
+msgstr "{}: die Aktualisierung ist fehlgeschlagen ({})"

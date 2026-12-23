@@ -191,6 +191,9 @@ of entered using the remote
 * All messages can be translated, the log contains the messages of the update
 * Less memory and faster with large playlists and override files
 
+##### v0.12.1
+* German translation completed
+
 ---
 
 ### 📜 License Information [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
