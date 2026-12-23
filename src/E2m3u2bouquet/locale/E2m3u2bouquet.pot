@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: E2m3u2bouquet\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-23 08:56+0100\n"
+"POT-Creation-Date: 2026-12-23 08:51+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -50,7 +50,6 @@ msgstr ""
 msgid "Assign"
 msgstr ""
 
-#, python-brace-format
 msgid "Assign the EPG - {}"
 msgstr ""
 
@@ -108,7 +107,6 @@ msgstr ""
 msgid "Configure"
 msgstr ""
 
-#, python-brace-format
 msgid "Confirm deletion of provider {}"
 msgstr ""
 
@@ -154,7 +152,6 @@ msgstr ""
 msgid "Delete"
 msgstr ""
 
-#, python-brace-format
 msgid "Delete provider {}"
 msgstr ""
 
@@ -178,7 +175,6 @@ msgid ""
 "Please install the EPG Import plugin"
 msgstr ""
 
-#, python-brace-format
 msgid "EPG Import: Importing {} {} events"
 msgstr ""
 
@@ -197,7 +193,6 @@ msgstr ""
 msgid "Enable debug mode. Do not enable unless requested"
 msgstr ""
 
-#, python-brace-format
 msgid "Enable provider {}"
 msgstr ""
 
@@ -270,7 +265,6 @@ msgstr ""
 msgid "Keep only the first of several channels with the same name in a bouquet"
 msgstr ""
 
-#, python-brace-format
 msgid "Last channel update: {}"
 msgstr ""
 
@@ -331,7 +325,6 @@ msgstr ""
 msgid "Normally should be left disabled. Setting to enabled may allow recording on some boxes. If you playback issues (e.g. stuttering on channels) set back to disabled"
 msgstr ""
 
-#, python-brace-format
 msgid ""
 "Open this address in the browser of a computer or phone in your home network:\n"
 "\n"
@@ -367,7 +360,6 @@ msgstr ""
 msgid "Provider"
 msgstr ""
 
-#, python-brace-format
 msgid "Provider Configure - {}"
 msgstr ""
 
@@ -446,7 +438,6 @@ msgstr ""
 msgid "Select and sort bouquets"
 msgstr ""
 
-#, python-brace-format
 msgid "Select bouquets - {}"
 msgstr ""
 
@@ -507,7 +498,6 @@ msgstr ""
 msgid "TV Stream Type:"
 msgstr ""
 
-#, python-brace-format
 msgid "TV archive - {}"
 msgstr ""
 
@@ -520,15 +510,12 @@ msgstr ""
 msgid "The TV archive is only available for live channels of Xtream Codes servers."
 msgstr ""
 
-#, python-brace-format
 msgid "The account of {} ends on {}"
 msgstr ""
 
-#, python-brace-format
 msgid "The account of {} has ended on {}"
 msgstr ""
 
-#, python-brace-format
 msgid "The file {} does not exist"
 msgstr ""
 
@@ -538,11 +525,9 @@ msgstr ""
 msgid "The selection is used at the next update of the bouquets."
 msgstr ""
 
-#, python-brace-format
 msgid "The update has failed: {}"
 msgstr ""
 
-#, python-brace-format
 msgid "The update has finished after {} seconds."
 msgstr ""
 
@@ -670,7 +655,6 @@ msgstr ""
 msgid "off"
 msgstr ""
 
-#, python-brace-format
 msgid "only {} instead of {} channels, the bouquets are not changed"
 msgstr ""
 
@@ -689,18 +673,14 @@ msgstr ""
 msgid "top"
 msgstr ""
 
-#, python-brace-format
 msgid "{} has been saved."
 msgstr ""
 
-#, python-brace-format
 msgid "{} of {} bouquets enabled"
 msgstr ""
 
-#, python-brace-format
 msgid "{} of {} channels, * = assigned by hand"
 msgstr ""
 
-#, python-brace-format
 msgid "{}: the update has failed ({})"
 msgstr ""

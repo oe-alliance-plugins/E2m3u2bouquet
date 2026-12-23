@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: \n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-23 08:56+0100\n"
+"POT-Creation-Date: 2026-12-23 08:51+0000\n"
 "PO-Revision-Date: 2022-10-21 12:45+0200\n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -51,7 +51,6 @@ msgstr "Override-Datei wird angewendet..."
 msgid "Assign"
 msgstr "Zuordnen"
 
-#, python-brace-format
 msgid "Assign the EPG - {}"
 msgstr "EPG zuordnen - {}"
 
@@ -109,7 +108,6 @@ msgstr "Schließen"
 msgid "Configure"
 msgstr "Konfigurieren"
 
-#, python-brace-format
 msgid "Confirm deletion of provider {}"
 msgstr "Anbieter {} wirklich löschen?"
 
@@ -155,7 +153,6 @@ msgstr "Standard"
 msgid "Delete"
 msgstr "Löschen"
 
-#, python-brace-format
 msgid "Delete provider {}"
 msgstr "Anbieter {} löschen"
 
@@ -181,7 +178,6 @@ msgstr ""
 "EPG-Import nicht gefunden\n"
 "Bitte das Plugin EPG-Import installieren"
 
-#, python-brace-format
 msgid "EPG Import: Importing {} {} events"
 msgstr "EPG-Import: {}, {} Einträge"
 
@@ -200,7 +196,6 @@ msgstr "Leere Felder eines vorhandenen Anbieters werden nicht geändert."
 msgid "Enable debug mode. Do not enable unless requested"
 msgstr "Debugmodus aktivieren. Nur auf Anfrage einschalten"
 
-#, python-brace-format
 msgid "Enable provider {}"
 msgstr "Anbieter {} aktivieren"
 
@@ -273,7 +268,6 @@ msgstr "Ungültige Zeichen."
 msgid "Keep only the first of several channels with the same name in a bouquet"
 msgstr "Von mehreren Kanälen mit gleichem Namen in einem Bouquet nur den ersten behalten"
 
-#, python-brace-format
 msgid "Last channel update: {}"
 msgstr "Letzte Kanalaktualisierung: {}"
 
@@ -334,7 +328,6 @@ msgstr "Kein Satellitenkanal, EPG der Playlist"
 msgid "Normally should be left disabled. Setting to enabled may allow recording on some boxes. If you playback issues (e.g. stuttering on channels) set back to disabled"
 msgstr "Normalerweise deaktiviert lassen. Aktiviert kann es Aufnahmen auf manchen Boxen ermöglichen. Bei Problemen mit der Wiedergabe (z.B. Ruckeln) wieder deaktivieren"
 
-#, python-brace-format
 msgid ""
 "Open this address in the browser of a computer or phone in your home network:\n"
 "\n"
@@ -375,7 +368,6 @@ msgstr "Bitte warten..."
 msgid "Provider"
 msgstr "Anbieter"
 
-#, python-brace-format
 msgid "Provider Configure - {}"
 msgstr "Anbieter konfigurieren - {}"
 
@@ -454,7 +446,6 @@ msgstr "Playlist auswählen"
 msgid "Select and sort bouquets"
 msgstr "Bouquets auswählen und sortieren"
 
-#, python-brace-format
 msgid "Select bouquets - {}"
 msgstr "Bouquets auswählen - {}"
 
@@ -515,7 +506,6 @@ msgstr "Streamtyp für VOD"
 msgid "TV Stream Type:"
 msgstr "TV-Stream-Typ:"
 
-#, python-brace-format
 msgid "TV archive - {}"
 msgstr "TV-Archiv - {}"
 
@@ -528,15 +518,12 @@ msgstr "TV-Archiv des ausgewählten IPTV-Kanals"
 msgid "The TV archive is only available for live channels of Xtream Codes servers."
 msgstr "Das TV-Archiv gibt es nur für Live-Kanäle von Xtream-Codes-Servern."
 
-#, python-brace-format
 msgid "The account of {} ends on {}"
 msgstr "Das Konto von {} läuft am {} ab"
 
-#, python-brace-format
 msgid "The account of {} has ended on {}"
 msgstr "Das Konto von {} ist am {} abgelaufen"
 
-#, python-brace-format
 msgid "The file {} does not exist"
 msgstr "Die Datei {} ist nicht vorhanden"
 
@@ -546,11 +533,9 @@ msgstr "Das Paket python3-twisted-web fehlt."
 msgid "The selection is used at the next update of the bouquets."
 msgstr "Die Auswahl gilt ab der nächsten Aktualisierung der Bouquets."
 
-#, python-brace-format
 msgid "The update has failed: {}"
 msgstr "Die Aktualisierung ist fehlgeschlagen: {}"
 
-#, python-brace-format
 msgid "The update has finished after {} seconds."
 msgstr "Die Aktualisierung wurde nach {} Sekunden abgeschlossen."
 
@@ -682,7 +667,6 @@ msgstr "keine Kanäle, die Bouquets werden nicht geändert"
 msgid "off"
 msgstr "aus"
 
-#, python-brace-format
 msgid "only {} instead of {} channels, the bouquets are not changed"
 msgstr "nur {} statt {} Kanäle, die Bouquets werden nicht geändert"
 
@@ -701,18 +685,14 @@ msgstr "die Override-Datei ist beschädigt und wird nicht verwendet"
 msgid "top"
 msgstr "oben"
 
-#, python-brace-format
 msgid "{} has been saved."
 msgstr "{} wurde gespeichert."
 
-#, python-brace-format
 msgid "{} of {} bouquets enabled"
 msgstr "{} von {} Bouquets aktiviert"
 
-#, python-brace-format
 msgid "{} of {} channels, * = assigned by hand"
 msgstr "{} von {} Kanälen, * = von Hand zugeordnet"
 
-#, python-brace-format
 msgid "{}: the update has failed ({})"
 msgstr "{}: die Aktualisierung ist fehlgeschlagen ({})"
